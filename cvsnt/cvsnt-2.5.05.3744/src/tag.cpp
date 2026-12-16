@@ -1296,49 +1296,6 @@ static Dtype tag_dirproc (void *callerdat, char *dir, char *repos, char *update_
    verifying that a tag is correct (maybe not, for the likely cases,
    if carefully done), and/or be harder to implement correctly.  */
 
-struct val_args {
-    const char *name;
-    int found;
-};
-
-static int val_fileproc(void *callerdat, struct file_info *finfo)
-{
-    RCSNode *rcsdata;
-    struct val_args *args = (struct val_args *)callerdat;
-    char *tag;
-
-    if ((rcsdata = finfo->rcs) == NULL)
-	/* Not sure this can happen, after all we passed only
-	   W_REPOS */
-	return 0;
-
-    tag = RCS_gettag (rcsdata, args->name, 1, (int *) NULL);
-    if (tag != NULL)
-    {
-	/* FIXME: should find out a way to stop the search at this point.  */
-	args->found = 1;
-	xfree (tag);
-	return 1;
-    }
-    return 0;
-}
-
-static Dtype
-val_direntproc (void *callerdat, char *dir, char *repository, char *update_dir, List *entries, const char *virtual_repository, Dtype hint)
-{
-    /* This is not quite right--it doesn't get right the case of "cvs
-       update -d -r foobar" where foobar is a tag which exists only in
-       files in a directory which does not exist yet, but which is
-       about to be created.  */
-	struct val_args *the_val_args = (struct val_args *)callerdat;
-
-    TRACE(3,"val_direntproc");
-	if(the_val_args->found)
-		return R_SKIP_ALL;
-    TRACE(3,"return val_direntproc");
-	return hint;
-}
-
 /* Check to see whether NAME is a valid tag.  If so, return.  If not
    print an error message and exit.  ARGC, ARGV, LOCAL, and AFLAG specify
    which files we will be operating on.
@@ -1355,12 +1312,7 @@ void tag_check_valid (const char *name, int argc, char **argv, int local, int af
 {
     DBM *db;
     char *valtags_filename;
-    int err;
-    int nowrite = 0;
     datum mytag;
-    struct val_args the_val_args;
-    struct saved_cwd cwd;
-    int which;
 
     /* Numeric tags require only a syntactic check.  */
     if (isdigit ((unsigned char) name[0]))
@@ -1401,9 +1353,7 @@ void tag_check_valid (const char *name, int argc, char **argv, int local, int af
 	    error (0, errno, "warning: cannot open %s read/write",
 		   valtags_filename);
 	    db = dbm_open (valtags_filename, O_RDONLY, 0666);
-	    if (db != NULL)
-		nowrite = 1;
-	    else if (!existence_error (errno))
+	    if (db == NULL && !existence_error (errno))
 		error (1, errno, "cannot read %s", valtags_filename);
 	}
 	/* If the file merely fails to exist, we just keep going and create
@@ -1429,85 +1379,6 @@ void tag_check_valid (const char *name, int argc, char **argv, int local, int af
     // repository for a flippin' tag is just stupid.
     TRACE(3,"Tag %s not found in val-tags, but we don't care any more.", mytag);
     xfree(valtags_filename);
-    return;
-
-    /* We didn't find the tag in val-tags, so look through all the RCS files
-       to see whether it exists there.  Yes, this is expensive, but there
-       is no other way to cope with a tag which might have been created
-       by an old version of CVS, from before val-tags was invented.
-
-       Since we need this code anyway, we also use it to create
-       entries in val-tags in general (that is, the val-tags entry
-       will get created the first time the tag is used, not when the
-       tag is created).  */
-
-    the_val_args.name = name;
-    the_val_args.found = 0;
-
-    which = W_REPOS;
-
-    if (repository != NULL)
-    {
-	if (repository[0] == '\0')
-	    which |= W_LOCAL;
-	else
-	{
-	    if (save_cwd (&cwd))
-		error_exit ();
-	    if ( CVS_CHDIR (repository) < 0)
-		error (1, errno, "cannot change to %s directory", fn_root(repository));
-	}
-    }
-
-    err = start_recursion (val_fileproc, (FILESDONEPROC) NULL,
-			   (PREDIRENTPROC) NULL, val_direntproc, (DIRLEAVEPROC) NULL,
-			   (void *)&the_val_args,
-			   argc, argv, local, which, aflag,
-			   1, NULL, NULL, 1, NULL,NULL);
-    if (repository != NULL && repository[0] != '\0')
-    {
-	if (restore_cwd (&cwd, NULL))
-	    exit (EXIT_FAILURE);
-	free_cwd (&cwd);
-    }
-
-    if (!the_val_args.found)
-		error (1, 0, "no such tag %s", name);
-    else
-    {
-	/* The tags is valid but not mentioned in val-tags.  Add it.  */
-	datum value;
-
-	if (noexec || nowrite)
-	{
-	    if (db != NULL)
-		dbm_close (db);
-	    xfree (valtags_filename);
-	    return;
-	}
-
-	if (db == NULL)
-	{
-	    mode_t omask;
-	    omask = umask (cvsumask);
-	    db = dbm_open (valtags_filename, O_RDWR | O_CREAT | O_TRUNC, 0666);
-	    (void) umask (omask);
-
-	    if (db == NULL)
-	    {
-		error (0, errno, "warning: cannot create %s", valtags_filename);
-		xfree (valtags_filename);
-		return;
-	    }
-	}
-	value.dptr = "y";
-	value.dsize = 1;
-	if (dbm_store (db, mytag, value, DBM_REPLACE) < 0)
-	    error (0, errno, "cannot store %s into %s", name,
-		   valtags_filename);
-	dbm_close (db);
-    }
-    xfree (valtags_filename);
 }
 
 /*
