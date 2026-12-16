@@ -1181,6 +1181,115 @@ def t_blob_transfer_bad_hash(r):
     check(not created, "Blob-transfer under another hash left files: %r" % created)
 
 
+def _reserve_master_blob_port():
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", 2403))
+    except OSError:
+        s.close()
+        return None
+    return s
+
+
+@test("a checkout whose blob downloads fail ends with an error status and says how many files it did not get")
+def t_blob_download_failure_reported(r):
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = None
+    try:
+        n = 40
+        imp = os.path.join(r.root, "impblobs")
+        os.makedirs(imp)
+        for i in range(n):
+            with open(os.path.join(imp, "b%02d.dat" % i), "wb") as f:
+                f.write(bytes([i]) * 300 + bytes(range(256)))
+        r.cvs(["import", "-kB", "-m", "i", "mb", "VENDOR", "REL0"], cwd=imp)
+
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        dead = s.getsockname()[1]
+
+        shim = PserverShim(r.repo.replace(os.sep, "/"))
+        rc, out = run(["-d", shim.root(), "checkout", "mb"], cwd=r.wc, expect_ok=False,
+                      env={"CVS_BLOBS_URL": "127.0.0.1@%d" % dead, "CVS_BLOB_DOWNLOAD_THREADS": "4"})
+    finally:
+        try:
+            if shim is not None:
+                run(["-d", shim.root(), "logout"], cwd=r.wc, expect_ok=False,
+                    env={"CVS_BLOBS_URL": "127.0.0.1@%d" % dead, "CVS_BLOB_DOWNLOAD_THREADS": "4"})
+                shim.close()
+        finally:
+            master.close()
+            if s is not None:
+                s.close()
+    check_eq(rc, 1, "status of a checkout with a dead blob server (output:" + chr(10) + out + ")")
+    check("%d binary file(s) were not transferred" % n in out,
+          "no summary line for the files that did not arrive:" + chr(10) + out)
+    tried = len(set(re.findall(r"ERROR: can't download (\S+) <", out)))
+    check(16 <= tried <= 19,
+          "%d files tried; 4 workers must go on after a failed file and stop after 16:" % tried + chr(10) + out)
+    mb = os.path.join(r.wc, "mb")
+    got = sorted(f for f in os.listdir(mb) if f.endswith(".dat")) if os.path.isdir(mb) else []
+    check(not got, "files arrived from a dead blob server: %r" % got)
+
+
+@test("a commit of a -kB file goes over the CVS connection when the blob server is dead")
+def t_blob_upload_fallback(r):
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = None
+    try:
+        r.import_tree("mu", {"a.txt": "one" + chr(10)})
+        seed = os.path.join(r.root, "impseed")
+        os.makedirs(seed)
+        with open(os.path.join(seed, "s.dat"), "wb") as f:
+            f.write(bytes(range(256)))
+        r.cvs(["import", "-kB", "-m", "seed", "seed", "VENDOR", "REL0"], cwd=seed)
+        wcroot = os.path.join(r.root, "pswc")
+        os.makedirs(wcroot)
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        dead = s.getsockname()[1]
+        env = {"CVS_BLOBS_URL": "127.0.0.1@%d" % dead, "CVS_BLOB_DOWNLOAD_THREADS": "4"}
+
+        shim = PserverShim(r.repo.replace(os.sep, "/"))
+        rc, out = run(["-d", shim.root(), "checkout", "mu"], cwd=wcroot, expect_ok=False, env=env)
+        if not check_eq(rc, 0, "checkout over :pserver: failed:" + chr(10) + out):
+            return
+        wc = os.path.join(wcroot, "mu")
+        files = {"u%d.dat" % i: bytes([i]) * 300 + bytes(range(256)) for i in range(3)}
+        for name, data in files.items():
+            with open(os.path.join(wc, name), "wb") as f:
+                f.write(data)
+        run(["add", "-kB"] + list(files), cwd=wc, env=env)
+        rc, out = run(["commit", "-m", "bin"], cwd=wc, expect_ok=False, env=env)
+        check_eq(rc, 0, "status of the commit with a dead blob server (output:" + chr(10) + out + ")")
+        check("can't upload file" in out,
+              "the pre-send did not fail, so the test did not use the fallback; is a blob server on 127.0.0.1:2403?" + chr(10) + out)
+    finally:
+        try:
+            if shim is not None:
+                run(["-d", shim.root(), "logout"], cwd=wcroot, expect_ok=False, env=env)
+                shim.close()
+        finally:
+            master.close()
+            if s is not None:
+                s.close()
+
+    local = os.path.join(r.root, "local")
+    os.makedirs(local)
+    r.cvs(["checkout", "mu"], cwd=local)
+    for name, data in files.items():
+        path = os.path.join(local, "mu", name)
+        if check(os.path.isfile(path), name + " missing from local checkout"):
+            with open(path, "rb") as f:
+                check_eq(f.read(), data, name + " content after local checkout")
+
+
 @test("a fileattr.xml with an old server's watch nodes checks out writable and commits")
 def t_old_watch_data_ignored(r):
     r.import_tree("m", {"w.txt": "watched\n"})
