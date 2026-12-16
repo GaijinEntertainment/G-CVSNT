@@ -66,13 +66,12 @@ struct BackgroundProcessor:public UrlProvider
   }
   void finishDownloads()
   {
-    if (hasErrors.load())
+    queue.finishWork();
+    if (hasErrors.load() & 1)
     {
-      queue.cancel();
       cvs_flusherr();
       error_exit();
     }
-    queue.finishWork();
   }
 
   bool is_inited() const {return !download_clients.empty();}
@@ -83,7 +82,7 @@ struct BackgroundProcessor:public UrlProvider
   {
     BlobTask task;
     while (hasErrors.load() == 0 && processors->queue.wait_and_pop(task))
-      hasErrors.fetch_or(process_blob_task(download_processor, upload_processor, task) ? 0 : 1);
+      hasErrors.fetch_or(process_blob_task(download_processor, upload_processor, task) ? 0 : task.type == BlobTask::Type::Download ? 1 : 2);
   }
   void emplace(BlobTask &&task)
   {
