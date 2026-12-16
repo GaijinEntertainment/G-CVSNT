@@ -68,14 +68,6 @@ struct pretag_params_t
 	const char *tag;
 };
 
-struct tag_info
-{
-    Ctype status;
-    char *rev;
-    char *tag;
-    char *options;
-};
-
 struct master_lists
 {
     List *tlist;
@@ -962,37 +954,12 @@ static int tag_fileproc (void *callerdat, struct file_info *finfo)
 		}
 		else
 		{
-			int userevone=0;
-
-
-
-
-			int force_tag_match_now=force_tag_match;
-			int this_is_repoversion=0;
 			TRACE(3,"tag_fileproc() - RCS_getversion(%s,%s,%s,force=%d)",
 						PATCH_NULL(vers->srcfile->path),
 						PATCH_NULL(numtag),
 						PATCH_NULL(date),
 						force_tag_match);
-			if ((numtag!=NULL) && (userevone!=0) && (strstr(vers->srcfile->path, RCSREPOVERSION)!=NULL))
-			{
-				force_tag_match_now=1;
-				this_is_repoversion=1;
-			}
-			nversion = RCS_getversion(vers->srcfile,
-									numtag,
-									date,
-									force_tag_match_now,
-					(int *) NULL);
- 			if ((this_is_repoversion) && (userevone!=0) && (nversion == NULL))
- 			{
- 				TRACE(3,"tag_fileproc() - use version 1.1 in this case");
- 				nversion = RCS_getversion(vers->srcfile,
- 									"1.1",
- 									date,
-  									force_tag_match,
-  					(int *) NULL);
- 			}
+			nversion = RCS_getversion(vers->srcfile, numtag, date, force_tag_match, (int *) NULL);
  			TRACE(3,"tag_fileproc() - nversion \"%s\"",PATCH_NULL(nversion));
 		}
         if (nversion == NULL)
@@ -1169,8 +1136,6 @@ static int tag_fileproc (void *callerdat, struct file_info *finfo)
 	if (strcmp (version, oversion) == 0 && !branch_mode && !isbranch)
 	{
 	    xfree (oversion);
-	    if (branch_mode)
-		xfree (rev);
 	    freevers_ts (&vers);
 	    return (0);
 	}
