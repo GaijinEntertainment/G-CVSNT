@@ -357,7 +357,7 @@ void wait_threads()
   processor.reset();
 
 }
-void rename_file (const char *from, const char *to);
+bool rename_file (const char *from, const char *to, bool fail_on_error);
 size_t get_file_size(const char* file);
 static bool validate_downloaded_blobs = true;
 char *cvs_temp_name();
@@ -413,12 +413,13 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
       {
         //rename to something!
         char *tempName = cvs_temp_name();
-        rename_file(temp_filename.c_str(), tempName);
+        const bool renamed = rename_file(temp_filename.c_str(), tempName, false);
         std::snprintf(buf, sizeof(buf),
           "ERROR: downloaded hash <%.64s> is different from requested <%.64s> for <%s>.\n"
-          "File renamed to <%s>. Check it's content!!!\n",
+          "%s <%s>%s\n",
           recievedHash, task.encoded_hash.data(), task.message.c_str(),
-          tempName);
+          renamed ? "File renamed to" : "The bad download could not be renamed to", tempName,
+          renamed ? ". Check it's content!!!" : ".");
         validated = false;
       } else
       {
@@ -454,7 +455,11 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
     if (status != 0)
       error (0, status, "cannot change mode of %s", task.filename.c_str());
   }
-  rename_file (temp_filename.c_str(), fullPath.c_str());
+  if (!rename_file (temp_filename.c_str(), fullPath.c_str(), false))
+  {
+    error (0, 0, "the new content of %s stays in %s", fullPath.c_str(), temp_filename.c_str());
+    return false;
+  }
   change_utime(fullPath.c_str(), task.timestamp);
   if (validateHash)
   {
