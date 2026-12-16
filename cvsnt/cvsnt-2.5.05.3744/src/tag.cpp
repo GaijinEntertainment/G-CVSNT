@@ -34,7 +34,6 @@ static Dtype tag_dirproc(void *callerdat, char *dir,
 static int rtag_fileproc(void *callerdat, struct file_info *finfo);
 static int rtag_delete(struct file_info *finfo, RCSNode *rcsfile);
 static int tag_fileproc(void *callerdat, struct file_info *finfo);
-static int add_to_valtags(char *name);
 
 static char *numtag;			/* specific revision to tag */
 static int numtag_validated = 0;
@@ -48,7 +47,6 @@ static int move_branch_tag;		/* Move branch tags as well */
 static int force_tag_move;		/* don't force tag to move by default */
 static int check_uptodate;		/* no uptodate-check by default */
 static int is_rtag;
-static int tag_set_ok;			/* Set if tags were really set (rtag only) */
 static char *current_date;
 static int floating_branch;		/* Floating or 'magic' branch */
 static int alias_branch;
@@ -436,7 +434,6 @@ static int rtag_proc(int argc, char **argv, const char *xwhere,
        to using it to rewrite the RCS file in the callback, and this
        is the easiest way to accomplish that.  */
     lock_tree_for_write (argc - 1, argv + 1, local, which, 0);
-	tag_set_ok = 0;
 
 	current_date = date_from_time_t(global_session_time_t);
     /* start the recursion processor.  Only this pass rewrites ,v files,
@@ -452,12 +449,6 @@ static int rtag_proc(int argc, char **argv, const char *xwhere,
     dellist (&mtlist);
     if (where != NULL)
 	xfree (where);
-
-	if(tag_set_ok)
-	{
-		/* This is rtag so we have a chance at setting val-tags */
-		add_to_valtags(symtag);
-	}
 
     return (err);
 }
@@ -762,7 +753,6 @@ static int rtag_fileproc (void *callerdat, struct file_info *finfo)
 					PATCH_NULL(numtag),
 					PATCH_NULL(current_date) );
 			RCS_rewrite_final (rcsfile, NULL, NULL, 0);
-			tag_set_ok = 1;
 			access_log_file ("write", branch_mode ? "branch" : "tag", finfo->update_dir, finfo->repository,
 					 finfo->file, numtag, symtag, NULL, 0);
 		}
@@ -827,7 +817,6 @@ static int rtag_fileproc (void *callerdat, struct file_info *finfo)
 					PATCH_NULL(rev),
 					PATCH_NULL(current_date) );
 	    RCS_rewrite_final (rcsfile, NULL, NULL, 0);
-		tag_set_ok = 1;
 		access_log_file ("write", branch_mode ? "branch" : "tag", finfo->update_dir, finfo->repository,
 				 finfo->file, rev, symtag, NULL, 0);
 	}
@@ -843,8 +832,6 @@ static int rtag_fileproc (void *callerdat, struct file_info *finfo)
         xfree (version);
         return (1);
     }
-	else
-		tag_set_ok = 1;
     if (branch_mode)
 		xfree (rev);
     xfree (version);
@@ -1212,8 +1199,6 @@ static int tag_fileproc (void *callerdat, struct file_info *finfo)
 	freevers_ts (&vers);
 	return (1);
     }
-	else
-		tag_set_ok = 1;
 	TRACE(3,"tag_fileproc - finally RCS_settag ok");
 	{
 		/* Copy the revision before branch_mode frees rev below, so a branch
@@ -1288,32 +1273,12 @@ static Dtype tag_dirproc (void *callerdat, char *dir, char *repos, char *update_
     return (R_PROCESS);
 }
 
-/* Code relating to the val-tags file.  Note that this file has no way
-   of knowing when a tag has been deleted.  The problem is that there
-   is no way of knowing whether a tag still exists somewhere, when we
-   delete it some places.  Using per-directory val-tags files (in
-   CVSREP) might be better, but that might slow down the process of
-   verifying that a tag is correct (maybe not, for the likely cases,
-   if carefully done), and/or be harder to implement correctly.  */
-
-/* Check to see whether NAME is a valid tag.  If so, return.  If not
-   print an error message and exit.  ARGC, ARGV, LOCAL, and AFLAG specify
-   which files we will be operating on.
-
-   REPOSITORY is the repository if we need to cd into it, or NULL if
-   we are already there, or "" if we should do a W_LOCAL recursion.
-   Sorry for three cases, but the "" case is needed in case the
-   working directories come from diverse parts of the repository, the
-   NULL case avoids an unneccesary chdir, and the non-NULL, non-""
-   case is needed for checkout, where we don't want to chdir if the
-   tag is found in CVSROOTADM_VALTAGS, but there is not (yet) any
-   local directory.  */
+/* Check the syntax of a numeric tag: print an error message and exit
+   if NAME starts with a digit and has characters other than digits
+   and '.'.  A symbolic tag is accepted without a check.
+   ARGC, ARGV, LOCAL, AFLAG and REPOSITORY are not used.  */
 void tag_check_valid (const char *name, int argc, char **argv, int local, int aflag, const char *repository)
 {
-    DBM *db;
-    char *valtags_filename;
-    datum mytag;
-
     /* Numeric tags require only a syntactic check.  */
     if (isdigit ((unsigned char) name[0]))
     {
@@ -1330,55 +1295,6 @@ void tag_check_valid (const char *name, int argc, char **argv, int local, int af
     if (strcmp (name, TAG_BASE) == 0
 	|| strcmp (name, TAG_HEAD) == 0)
 	return;
-
-
-    /* FIXME: This routine doesn't seem to do any locking whatsoever
-       (and it is called from places which don't have locks in place).
-       If two processes try to write val-tags at the same time, it would
-       seem like we are in trouble.  */
-
-    mytag.dptr = (char*)name;
-    mytag.dsize = strlen (name);
-
-    valtags_filename = (char*)xmalloc (strlen (current_parsed_root->directory)
-				+ sizeof CVSROOTADM
-				+ sizeof CVSROOTADM_VALTAGS + 3);
-    sprintf (valtags_filename, "%s/%s/%s", current_parsed_root->directory,
-					   CVSROOTADM, CVSROOTADM_VALTAGS);
-    db = dbm_open (valtags_filename, O_RDWR, 0666);
-    if (db == NULL)
-    {
-	if (!existence_error (errno))
-	{
-	    error (0, errno, "warning: cannot open %s read/write",
-		   valtags_filename);
-	    db = dbm_open (valtags_filename, O_RDONLY, 0666);
-	    if (db == NULL && !existence_error (errno))
-		error (1, errno, "cannot read %s", valtags_filename);
-	}
-	/* If the file merely fails to exist, we just keep going and create
-	   it later if need be.  */
-    }
-    if (db != NULL)
-    {
-	datum val;
-
-	val = dbm_fetch (db, mytag);
-	if (val.dptr != NULL)
-	{
-	    /* Found.  The tag is valid.  */
-	    dbm_close (db);
-	    xfree (valtags_filename);
-	    return;
-	}
-	/* FIXME: should check errors somehow (add dbm_error to myndbm.c?).  */
-    }
-
-    // val-tags sucks.  If someone mistypes a tag what does it matter?
-    // we can catch it at the end and warn them.  Scanning the entire
-    // repository for a flippin' tag is just stupid.
-    TRACE(3,"Tag %s not found in val-tags, but we don't care any more.", mytag);
-    xfree(valtags_filename);
 }
 
 /*
@@ -1412,100 +1328,4 @@ void tag_check_valid_join (const char *join_tag, int argc, char **argv, int loca
     tag_check_valid (c, argc, argv, local, aflag, repository);
 
     xfree (c);
-}
-
-int add_to_valtags(char *name)
-{
-    DBM *db;
-    char *valtags_filename;
-    int nowrite = 0;
-    datum mytag;
-
-    /* Ignore numeric tags */
-    if (isdigit ((unsigned char) name[0]))
-		return 0;
-
-    /* Special tags are always valid.  */
-    if (strcmp (name, TAG_BASE) == 0 || strcmp (name, TAG_HEAD) == 0)
-		return 0;
-
-    /* FIXME: This routine doesn't seem to do any locking whatsoever
-       (and it is called from places which don't have locks in place).
-       If two processes try to write val-tags at the same time, it would
-       seem like we are in trouble.  */
-
-    mytag.dptr = name;
-    mytag.dsize = strlen (name);
-
-    valtags_filename = (char*)xmalloc (strlen (current_parsed_root->directory)
-				+ sizeof CVSROOTADM
-				+ sizeof CVSROOTADM_VALTAGS + 3);
-    sprintf (valtags_filename, "%s/%s/%s", current_parsed_root->directory,
-					   CVSROOTADM, CVSROOTADM_VALTAGS);
-    db = dbm_open (valtags_filename, O_RDWR, 0666);
-    if (db == NULL)
-    {
-	if (!existence_error (errno))
-	{
-	    error (0, errno, "warning: cannot open %s read/write",
-		   valtags_filename);
-	    db = dbm_open (valtags_filename, O_RDONLY, 0666);
-	    if (db != NULL)
-		nowrite = 1;
-	    else if (!existence_error (errno))
-		error (1, errno, "cannot read %s", valtags_filename);
-	}
-	/* If the file merely fails to exist, we just keep going and create
-	   it later if need be.  */
-    }
-    if (db != NULL)
-    {
-	datum val;
-
-	val = dbm_fetch (db, mytag);
-	if (val.dptr != NULL)
-	{
-	    /* Found.  The tag is valid.  */
-	    dbm_close (db);
-	    xfree (valtags_filename);
-	    return 0;
-	}
-	/* FIXME: should check errors somehow (add dbm_error to myndbm.c?).  */
-    }
-
-	{
-	/* The tags is valid but not mentioned in val-tags.  Add it.  */
-	datum value;
-
-	if (noexec || nowrite)
-	{
-	    if (db != NULL)
-		dbm_close (db);
-	    xfree (valtags_filename);
-	    return 0;
-	}
-
-	if (db == NULL)
-	{
-	    mode_t omask;
-	    omask = umask (cvsumask);
-	    db = dbm_open (valtags_filename, O_RDWR | O_CREAT | O_TRUNC, 0666);
-	    (void) umask (omask);
-
-	    if (db == NULL)
-	    {
-		error (0, errno, "warning: cannot create %s", valtags_filename);
-		xfree (valtags_filename);
-		return 0;
-	    }
-	}
-	value.dptr = "y";
-	value.dsize = 1;
-	if (dbm_store (db, mytag, value, DBM_REPLACE) < 0)
-	    error (0, errno, "cannot store %s into %s", name,
-		   valtags_filename);
-	dbm_close (db);
-    }
-    xfree (valtags_filename);
-	return 0;
 }
