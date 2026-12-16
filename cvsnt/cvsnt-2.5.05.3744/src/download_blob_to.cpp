@@ -34,7 +34,6 @@ static bool process_blob_task(BlobNetworkProcessor *download_processor, BlobNetw
   return upload_blob_ref_file(upload_processor, task);
 }
 
-static std::atomic<int> hasErrors;
 extern void cvs_flusherr();
 
 template <typename T>
@@ -67,11 +66,12 @@ struct BackgroundProcessor:public UrlProvider
   void finishDownloads()
   {
     queue.finishWork();
-    if (hasErrors.load() & 1)
-    {
-      cvs_flusherr();
-      error_exit();
-    }
+    const int notDone = queuedDownloads - doneDownloads.load();
+    if (notDone == 0)
+      return;
+    error(0, 0, "%d binary file(s) were not transferred, see the errors above. Run the command again to get the missing files.", notDone);
+    cvs_flusherr();
+    error_exit();
   }
 
   bool is_inited() const {return !download_clients.empty();}
@@ -81,8 +81,13 @@ struct BackgroundProcessor:public UrlProvider
   static void processor_thread_loop(BackgroundProcessor *processors, BlobNetworkProcessor *download_processor, BlobNetworkProcessor *upload_processor)
   {
     BlobTask task;
-    while (hasErrors.load() == 0 && processors->queue.wait_and_pop(task))
-      hasErrors.fetch_or(process_blob_task(download_processor, upload_processor, task) ? 0 : task.type == BlobTask::Type::Download ? 1 : 2);
+    while (processors->failedTasks.load() < max_failed_tasks && processors->queue.wait_and_pop(task))
+    {
+      if (!process_blob_task(download_processor, upload_processor, task))
+        processors->failedTasks.fetch_add(task.type == BlobTask::Type::Download ? 1 : max_failed_tasks);
+      else if (task.type == BlobTask::Type::Download)
+        processors->doneDownloads.fetch_add(1);
+    }
   }
   void emplace(BlobTask &&task)
   {
@@ -106,7 +111,10 @@ struct BackgroundProcessor:public UrlProvider
       //  While not a big deal, is still not that easy task
       // so we use simplest solution - we simply kill old binary file. It can also be renamed, but better to not bother
       if (task.type == BlobTask::Type::Download)
+      {
         unlink_file(task.filename.c_str());
+        ++queuedDownloads;
+      }
       else
       {
         //we preferrably lock file (by opening file handler) to prevent changing during commit
@@ -119,6 +127,9 @@ struct BackgroundProcessor:public UrlProvider
   std::vector<std::unique_ptr<BlobNetworkProcessor>> download_clients;//soa
   std::vector<std::unique_ptr<BlobNetworkProcessor>> upload_clients;//soa
   std::vector<std::thread> threads;//soa
+  std::atomic<int> failedTasks{0}, doneDownloads{0};
+  int queuedDownloads = 0;
+  static const int max_failed_tasks = 16;
 
   std::string base_repo;
   protected:
@@ -402,7 +413,7 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
       downloadRet = false;
     }
     if (!downloadRet)
-      std::snprintf(buf, sizeof(buf), "ERROR: can't download <%.64s>, err = %s\n", task.encoded_hash.data(), err.c_str());
+      std::snprintf(buf, sizeof(buf), "ERROR: can't download %s <%.64s>, err = %s\n", task.message.c_str(), task.encoded_hash.data(), err.c_str());
     bool validated = true;
     if (downloadRet && validateHash)
     {
