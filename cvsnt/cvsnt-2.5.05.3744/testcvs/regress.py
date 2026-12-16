@@ -18,6 +18,7 @@ Exit status is 0 if every test passed.
 
 import argparse
 import contextlib
+import hashlib
 import os
 import re
 import shutil
@@ -1450,6 +1451,59 @@ def t_import_kB_blob_failure(r):
     wc = r.checkout("mf")
     check_eq(open(os.path.join(wc, "b.dat"), "rb").read(), payload,
              "re-imported b.dat content")
+
+@xfail("a -kB checkout fails with an error when the blob is missing, empty or cut",
+       "RCS_read_binary_rev_data ignores the result of the blob pull (BUG-server-12)")
+def t_blob_pull_failure_reported(r):
+    payload = b"".join(hashlib.sha256(struct.pack("<I", i)).digest() for i in range(2048))
+    imp = os.path.join(r.root, "imppull")
+    os.makedirs(imp)
+    with open(os.path.join(imp, "b.dat"), "wb") as f:
+        f.write(payload)
+    r.cvs(["import", "-kB", "-m", "i", "mp", "VENDOR", "REL0"], cwd=imp)
+
+    blobs = os.path.join(r.repo, "blobs")
+    files = [os.path.join(d, n) for d, _, names in os.walk(blobs) for n in names
+             if os.path.isfile(os.path.join(d, n))]
+    if not check_eq(len(files), 1, "blob files after the import"):
+        return
+    blob = files[0]
+    with open(blob, "rb") as f:
+        good = f.read()
+
+    def co(name, expect_ok):
+        wc = os.path.join(r.root, name)
+        os.makedirs(wc)
+        rc, out = r.cvs(["checkout", "mp"], cwd=wc, expect_ok=expect_ok)
+        return rc, out, os.path.join(wc, "mp", "b.dat")
+
+    rc, out, path = co("ok0", True)
+    with open(path, "rb") as f:
+        check(f.read() == payload, "initial checkout of b.dat differs from the payload")
+
+    def put(data):
+        import stat
+        if os.path.exists(blob):
+            os.chmod(blob, stat.S_IREAD | stat.S_IWRITE)
+        if data is None:
+            os.remove(blob)
+        else:
+            with open(blob, "wb") as f:
+                f.write(data)
+
+    for name, data in (("missing", None), ("empty", bytes()),
+                       ("header", good[:4]), ("half", good[:len(good) // 2])):
+        put(data)
+        rc, out, path = co("bad_" + name, False)
+        check(rc != 0, "checkout with a " + name + " blob exited 0:" + chr(10) + out)
+        check("cannot read blob " + os.path.basename(blob) in out, "no blob error with the hash for a " + name + " blob:" + chr(10) + out)
+        check("internal error" not in out, "internal error in the output for a " + name + " blob:" + chr(10) + out)
+        check(not os.path.exists(path), "checkout with a " + name + " blob made b.dat")
+
+    put(good)
+    rc, out, path = co("ok1", True)
+    with open(path, "rb") as f:
+        check(f.read() == payload, "checkout of b.dat after restoring the blob differs from the payload")
 
 # The blob store lives inside the repository root as <root>/blobs; CVS must
 # not treat it as a module directory.  A subdirectory called blobs further
