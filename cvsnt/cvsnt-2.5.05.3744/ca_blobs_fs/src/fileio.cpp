@@ -226,7 +226,7 @@ const void* blob_fileio_os_mmap(const char *filepath, std::uintmax_t flen)
     return nullptr;
   void *ret = mmap(NULL, flen, PROT_READ, MMAP_FLAGS, fd, 0);
   close(fd);
-  return ret;
+  return ret == MAP_FAILED ? nullptr : ret;
 }
 
 void blob_fileio_os_unmap(const void* start, std::uintmax_t length)
