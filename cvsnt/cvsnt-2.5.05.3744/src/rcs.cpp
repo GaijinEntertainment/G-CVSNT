@@ -7440,22 +7440,9 @@ struct findnextmagicrev_info
     const char *target_rev;
     int target_rev_dots;
     int target_rev_len;
-    List *rev_list;
+    int max_term;
+    int found;
 };
-
-/* sort a list assuming that the data members are integers */
-static int findnextmagicrev_sortfunc(const Node *p, const Node *q)
-{
-    /* We want the highest value sorted first, to make it easy to find */
-    return (q->data - p->data);
-}
-
-/* free a list node where the data member is an integer */
-static void findnextmagicrev_delproc (Node *p)
-{
-    /* Do nothing, it's not a pointer */
-    p->data = 0;
-}
 
 /*
  * Go through the symbolic tag list, find the next unused magic
@@ -7476,23 +7463,15 @@ static int findnextmagicrev (RCSNode *rcs, const char *rev, int defaultrv)
     info.target_rev = rev;
     info.target_rev_dots = numdots (rev) + 2;
     info.target_rev_len = strlen (rev);
-    info.rev_list = getlist ();
+    info.max_term = 0;
+    info.found = 0;
   
     /* walk the symbols list to find the highest revision. */
     (void) walklist (RCS_symbols (rcs), findnextmagicrev_proc, &info);
 
-    if (! list_isempty (info.rev_list))
+    if (info.found)
     {
-	int i = 0;
-
-	/* sort the list that came back */
-	sortlist(info.rev_list, findnextmagicrev_sortfunc);
-
-	/* Get the highest numeric value */
-	// Cast pointer to in to int is an error in gcc
-	// This is probably masking another bug - the data values are pointers
-	// to allocated memory, not integer values
-	rv = (int)(unsigned long)(void*)info.rev_list->list->next->data;  
+	rv = info.max_term;
 
 	/* adjust to next even number if we found something */
 	if (rv != defaultrv)
@@ -7504,13 +7483,12 @@ static int findnextmagicrev (RCSNode *rcs, const char *rev, int defaultrv)
 	}
     }
 
-    dellist (&(info.rev_list));
     return rv;
 }
 
 /*
  * walklist proc to find all "interesting" revs,
- * and put them in a list for the caller to look through.
+ * and keep the highest term for the caller.
  * Interesting is defined as having numdots+2 and same initial
  * substring (up to the dot of numdots+1), or the second to last
  * term indicates this is a magic branch.
@@ -7605,14 +7583,9 @@ static int findnextmagicrev_proc (Node *p, void *closure)
 		}
 		if (term_to_add != 0)
 		{
-		    Node *n = getnode ();
-		    n->type = VARIABLE;
-		    n->key = 0;
-		    n->data = (char*)term_to_add;
-		    n->delproc = findnextmagicrev_delproc;
-
-		    /* dupe insert won't fail because we aren't using a hash */
-		    addnode (pinfo->rev_list, n); 
+		    if (!pinfo->found || term_to_add > pinfo->max_term)
+			pinfo->max_term = term_to_add;
+		    pinfo->found = 1;
 		}
 	    }
 	}
