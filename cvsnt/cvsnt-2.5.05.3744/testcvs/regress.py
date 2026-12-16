@@ -1452,8 +1452,7 @@ def t_import_kB_blob_failure(r):
     check_eq(open(os.path.join(wc, "b.dat"), "rb").read(), payload,
              "re-imported b.dat content")
 
-@xfail("a -kB checkout fails with an error when the blob is missing, empty or cut",
-       "RCS_read_binary_rev_data ignores the result of the blob pull (BUG-server-12)")
+@test("a -kB checkout fails with an error when the blob is missing, empty or cut")
 def t_blob_pull_failure_reported(r):
     payload = b"".join(hashlib.sha256(struct.pack("<I", i)).digest() for i in range(2048))
     imp = os.path.join(r.root, "imppull")

@@ -39,17 +39,18 @@ inline bool pull_at_once(const char* hash_hex_string, size_t &sz, char **decoded
   if (!pd)
     return false;
   size_t at = 0;
-  DownloadBlobInfo info;
+  DownloadBlobInfo info{};
   char *dest = nullptr;
   while (at < blob_sz)
   {
     uint64_t data_pulled = 0;
     const char *some = pull(pd, at, data_pulled);//returned data_pulled != 0, unless error
-    if (!data_pulled)
+    if (!some || !data_pulled)
       break;
-    at += data_pulled;
     if (!decode_stream_blob_data(info, some, data_pulled, [&](const void *unpacked, size_t sz)
       {
+        if (!sz)
+          return true;
         if (!dest)
           dest = (char*)blob_alloc(info.hdr.uncompressedLen);
         if (info.realUncompressedSize + sz > info.hdr.uncompressedLen)
@@ -59,10 +60,17 @@ inline bool pull_at_once(const char* hash_hex_string, size_t &sz, char **decoded
       }
     ))
       break;
+    at += data_pulled;
+  }
+  if (!destroy(pd) || at != blob_sz || info.dataRead < sizeof(BlobHeader) ||
+      info.realUncompressedSize != info.hdr.uncompressedLen)
+  {
+    xfree (dest);
+    return false;
   }
   *decoded = dest;
   sz = info.hdr.uncompressedLen;
-  return destroy(pd);
+  return true;
 }
 
 static bool RCS_read_binary_rev_data(char **out_data, size_t *out_len, int *inout_data_allocated, bool supposed_packed, bool *is_ref)
@@ -79,7 +87,14 @@ static bool RCS_read_binary_rev_data(char **out_data, size_t *out_len, int *inou
     *out_data = NULL;
     *out_len = 0;
     *inout_data_allocated = 0;
-    pull_at_once(hash, *out_len, out_data);
+    if (!pull_at_once(hash, *out_len, out_data))
+    {
+      char hashZ[65];
+      memcpy(hashZ, hash, sizeof(hash));
+      hashZ[64] = 0;
+      error (0, 0, "cannot read blob %s", hashZ);
+      return false;
+    }
     if (*out_data)
       *inout_data_allocated = 1;
     return true;
