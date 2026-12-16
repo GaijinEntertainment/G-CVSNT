@@ -1504,6 +1504,53 @@ def t_blob_pull_failure_reported(r):
     with open(path, "rb") as f:
         check(f.read() == payload, "checkout of b.dat after restoring the blob differs from the payload")
 
+@test("an update of a locally modified -kB file fails and keeps the local file when the new blob is missing")
+def t_blob_pull_failure_in_merge(r):
+    import stat
+
+    payload = b"".join(hashlib.sha256(struct.pack("<I", i)).digest() for i in range(2048))
+    imp = os.path.join(r.root, "impmerge")
+    os.makedirs(imp)
+    with open(os.path.join(imp, "b.dat"), "wb") as f:
+        f.write(payload)
+    r.cvs(["import", "-kB", "-m", "i", "mm", "VENDOR", "REL0"], cwd=imp)
+
+    def checkout(name):
+        root = os.path.join(r.root, name)
+        os.makedirs(root)
+        r.cvs(["checkout", "mm"], cwd=root)
+        return os.path.join(root, "mm")
+
+    wc1 = checkout("wc1")
+    wc2 = checkout("wc2")
+    blobs = os.path.join(r.repo, "blobs")
+
+    def blob_files():
+        return {os.path.join(d, n) for d, _, names in os.walk(blobs) for n in names
+                if os.path.isfile(os.path.join(d, n))}
+
+    before = blob_files()
+    with open(os.path.join(wc2, "b.dat"), "wb") as f:
+        f.write(bytes([payload[0] ^ 1]) + payload[1:])
+    r.cvs(["commit", "-m", "second"], cwd=wc2)
+    added = blob_files() - before
+    if not check_eq(len(added), 1, "new blob files after the commit"):
+        return
+    blob = added.pop()
+    os.chmod(blob, stat.S_IREAD | stat.S_IWRITE)
+    os.remove(blob)
+
+    local = payload[:-1] + bytes([payload[-1] ^ 1])
+    path = os.path.join(wc1, "b.dat")
+    with open(path, "wb") as f:
+        f.write(local)
+    rc, out = r.cvs(["update"], cwd=wc1, expect_ok=False)
+    check(rc != 0, "update with a missing blob exited 0:" + chr(10) + out)
+    check("cannot read blob" in out, "no blob error during update:" + chr(10) + out)
+    check("from repository is now in" not in out, "update reported a failed checkout as successful:" + chr(10) + out)
+    with open(path, "rb") as f:
+        check(f.read() == local, "failed update changed the local b.dat")
+
 # The blob store lives inside the repository root as <root>/blobs; CVS must
 # not treat it as a module directory.  A subdirectory called blobs further
 # down (m/blobs here) is an ordinary directory and stays visible.

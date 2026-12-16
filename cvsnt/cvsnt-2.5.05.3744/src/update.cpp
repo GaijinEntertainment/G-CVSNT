@@ -2322,6 +2322,11 @@ static int merge_file (struct file_info *finfo, Vers_TS *vers)
 #endif
 
 	status = checkout_file (finfo, vers, 0, 1, 1, 0, is_rcs, NULL, NULL);
+	if (status != 0)
+	{
+	    retval = 1;
+	    goto out;
+	}
 
 	/* Is there a better term than "nonmergeable file"?  What we
 	   really mean is, not something that CVS cannot or does not
