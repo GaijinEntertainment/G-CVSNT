@@ -368,6 +368,7 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
   std::string temp_filename = task.dirpath +"/_new_";
   temp_filename += task.filename;
   size_t readUncompressedSz = ~size_t(0);
+  bool downloaded = false;
   for (int i = 0; i < 16; ++i)//make 16 attempts
   {
 
@@ -446,8 +447,15 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
     else
     {
       readUncompressedSz = info.realUncompressedSize;
+      downloaded = true;
       break;
     }
+  }
+  if (!downloaded)
+  {
+    char buf[512]; std::snprintf(buf, sizeof(buf), "ERROR: can't download <%s>, all attempts failed\n", task.message.c_str());
+    cvs_outerr(buf, 0);
+    return false;
   }
   std::string fullPath = (task.dirpath+"/")+task.filename;
   {
