@@ -200,11 +200,8 @@ files is the highest-yield follow-up available.
 
 ## Dead code
 
-Not defects, but a source of wasted effort: `src/Modules1.cpp`, `src/Modules2.cpp` and
-`src/RecurseRepository.cpp` (with their headers) appear in no `Makefile.am` and no `.vcxproj`, and
-are included by nothing but each other. `RecurseRepository.cpp:102` additionally has a
-format-string/argument mismatch (`BUG-lib-14`), which is why it appears in the list below despite
-never being compiled.
+`src/Modules1.cpp`, `src/Modules2.cpp` and `src/RecurseRepository.cpp` were deleted along with
+their headers. `BUG-lib-14` went with them.
 
 ## Parser divergence
 
@@ -298,7 +295,7 @@ this branch.
 | [`BUG-blob-18`](_reports/BUG-blob-18-unchecked-fopen-null-deref.md) | low | `src/blob_operations.cpp:71` | Two blob helpers use the result of `fopen()` without a null check | 6 | no |
 | [`BUG-blob-19`](_reports/BUG-blob-19-push-to-server-zero-progress-hang.md) | low | `keyValueServer/clientLib/blob_push_client_cmd.cpp:35` | `blob_push_to_server()` spins forever when the producer callback reports zero progress — `cafs_client push` hangs on every file | 6 | yes |
 | [`BUG-build-01`](_reports/BUG-build-01-vcxproj-external-libs-x64-typo.md) | low | `cvsnt.vcxproj:204` | `cvsnt.vcxproj` x64 configurations point at `..\external_libsx64` — a missing backslash makes the first library search path nonexistent | 2 | no |
-| [`BUG-lib-14`](_reports/BUG-lib-14-recurserepository-sprintf-arg-mismatch.md) | low | `src/RecurseRepository.cpp:102` | `cvs::sprintf` called with a 2-conversion format and 3 arguments: the filename is silently dropped and every child gets the name `<parent>//` | 2 | yes |
+| [`BUG-lib-14`](_reports/BUG-lib-14-recurserepository-sprintf-arg-mismatch.md) | low | `src/RecurseRepository.cpp:102` | **Removed on this branch** (the file was deleted with the other unbuilt sources). Was: `cvs::sprintf` called with a 2-conversion format and 3 arguments: the filename is silently dropped and every child gets the name `<parent>//` | 2 | yes |
 | [`BUG-lib-23`](_reports/BUG-lib-23-misspelled-user-facing-strings.md) | low | `src/buffer.cpp:1567` | Misspelled user-facing strings: "recieved", "Depreciated", "Eraseing", "FindPrototocol" | 10 | no |
 | [`BUG-server-06`](_reports/BUG-server-06-do-lock-server-shadowed-ob.md) | low | `src/lock.cpp:263` | Shadowed local `ob` in `do_lock_server` defeats all three `xfree(ob)` calls, leaking a path buffer per lock | 1 | no |
 | [`BUG-server-07`](_reports/BUG-server-07-win32-lockers-name-leak.md) | low | `src/lock.cpp:1053` | Windows variant of `set_lockers_name` never frees the previous `lockers_name` | 2 | no |

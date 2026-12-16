@@ -408,8 +408,8 @@ handle:
    list and why `rcs_checkin.obj` is by far the largest object. Similarly
    `src\rcs.cpp:7615` is `#include "rcs_cvt_kB.cpp"`.
 
-10. Three files under `src\` are in neither `cvsnt.vcxproj` nor `src\Makefile.am`
-    and are not `#include`d anywhere — dead code:
+10. Neither `cvsnt.vcxproj` nor `src\Makefile.am` listed these three sources.
+    No file included them. The files later deleted were
     `src\Modules1.cpp`, `src\Modules2.cpp`, `src\RecurseRepository.cpp`
     (with their headers `Modules1.h`, `Modules2.h`, `RecurseRepository.h`).
     (`src\filesubr.cpp` and `src\stripslash.cpp` are *not* dead — they are the
