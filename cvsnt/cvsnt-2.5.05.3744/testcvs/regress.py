@@ -791,8 +791,7 @@ def t_tag_move_delete(r):
     check_eq(read(os.path.join(wc, "a.txt")), "one\ntwo\nthree\n", "content back on head")
 
 
-@xfail("tag takes one write lock for each ,v file, and commit still takes its write lock",
-       "RCS_rewrite takes a second write lock on a file that the node already holds for write")
+@test("tag takes one write lock for each ,v file, and commit still takes its write lock")
 def t_tag_write_lock_count(r):
     r.import_tree("m", {"a.txt": "one" + chr(10)})
     wc = r.checkout("m")

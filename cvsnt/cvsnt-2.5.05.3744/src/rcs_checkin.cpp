@@ -59,6 +59,7 @@ int RCS_setattic (RCSNode *rcs)
     rcs->path = newpath;
 	xfree (rcs->rcsbuf.filename);
 	rcs->rcsbuf.filename = xstrdup(newpath);
+	rcs->rcsbuf.lock_is_write = false;
 	free_rcsnode_contents(rcs);
 	RCS_reparsercsfile(rcs);
 
@@ -962,7 +963,7 @@ int RCS_checkin (RCSNode *rcs, const char *workfile, const char *message, const 
 		commitpt = NULL;
 
 		rcsbuf_close(&rcs->rcsbuf);
-		rcs_internal_unlockfile(fout, rcs->path, lockId_temp);
+		rcs_internal_unlockfile(fout, rcs->path, &lockId_temp);
 		free_rcsnode_contents(rcs);
 		RCS_reparsercsfile(rcs);
 

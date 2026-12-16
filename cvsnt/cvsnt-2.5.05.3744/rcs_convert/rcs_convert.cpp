@@ -550,7 +550,7 @@ static void RCS_convert_to_new_binary(RCSNode *rcs)
   }
 
   rcsbuf_close (&rcs->rcsbuf);
-  rcs_internal_unlockfile (fout, rcs->path, lockId_temp);
+  rcs_internal_unlockfile (fout, rcs->path, &lockId_temp);
 
   free_rcsnode_contents(rcs);
   RCS_reparsercsfile(rcs);

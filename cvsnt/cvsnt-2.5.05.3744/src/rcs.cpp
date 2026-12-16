@@ -130,7 +130,7 @@ static int count_delta_actions (Node *, void *);
 static void putdeltatext (FILE *fp, Deltatext *d, int compress);
 
 static FILE *rcs_internal_lockfile (const char *rcsfile, size_t *lockId);
-static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, size_t lockId);
+static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, const size_t *lockId);
 static char *rcs_lockfilename (const char *filename);
 static int binary_delta(char **buf1, size_t buf1_len, char **buf2, size_t buf2_len, char **delta, size_t *length);
 static void RCS_putrtree (RCSNode *rcs, char *rev, FILE *fp, const char *basefilename);
@@ -905,6 +905,7 @@ static int rcsbuf_open(struct rcsbuffer *rcsbuf, const char *filename)
 	if(!orig_lockId)
 	{
 		rcsbuf->lockId=do_lock_file(filename, NULL, lock_for_write, 1);
+		rcsbuf->lock_is_write = lock_for_write != 0;
 		if(!rcsbuf->lockId)
 		{
 			rcsbuf_close(rcsbuf);
@@ -7080,7 +7081,8 @@ static FILE *rcs_internal_lockfile (const char *rcsfile, size_t* lockId)
     assert (rcs_lockfd < 0);
     rcs_lockfile = rcs_lockfilename (rcsfile);
 
-	*lockId = do_lock_file(rcsfile,NULL,1, 1); /* Ask lockserver for an exclusive write lock */
+	if (lockId)
+		*lockId = do_lock_file(rcsfile,NULL,1, 1); /* Ask lockserver for an exclusive write lock */
 
     /* Try to open exclusively.  POSIX.1 guarantees that O_EXCL|O_CREAT
        guarantees an exclusive open.  According to the RCS source, with
@@ -7115,7 +7117,7 @@ static FILE *rcs_internal_lockfile (const char *rcsfile, size_t* lockId)
     return fp;
 }
 
-static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, size_t lockId)
+static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, const size_t *lockId)
 {
     assert (rcs_lockfile != NULL);
     assert (rcs_lockfd >= 0);
@@ -7138,7 +7140,8 @@ static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, size_t lockId)
 
     rename_file (rcs_lockfile, rcsfile);
 
-	do_unlock_file(lockId);
+	if (lockId)
+		do_unlock_file(*lockId);
 
     {
 	/* Use a temporary to make sure there's no interval
@@ -7199,7 +7202,10 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
 	/* Make sure we're operating on an actual file and not a symlink.  */
     resolve_symlink (&(rcs->path));
 
-    fout = rcs_internal_lockfile (rcs->path, &lockId_temp);
+	const bool has_write_lock = rcs->rcsbuf.lockId && rcs->rcsbuf.lock_is_write
+		&& rcs->rcsbuf.filename && !strcmp (rcs->path, rcs->rcsbuf.filename);
+	size_t *const temp_lock = has_write_lock ? NULL : &lockId_temp;
+    fout = rcs_internal_lockfile (rcs->path, temp_lock);
 
 	/* The admin and delta-tree writers below emit thousands of small
 	   stdio calls per file; a large stream buffer keeps that from
@@ -7229,7 +7235,7 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
 	fflush(fout);
 
     rcsbuf_close (&rcs->rcsbuf);
-    rcs_internal_unlockfile (fout, rcs->path, lockId_temp);
+    rcs_internal_unlockfile (fout, rcs->path, temp_lock);
 
 	/* rcsbuf_close above freed the buffer that every string in the node
 	   points into, so the node is unusable either way.  Release the
