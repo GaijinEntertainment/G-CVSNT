@@ -361,6 +361,7 @@ static size_t do_lock_server(const char *object, const char *directory, const ch
 
 size_t do_lock_file(const char *file, const char *repository, int write, int wait)
 {
+	TRACE(3,"do_lock_file(%s,%s)",PATCH_NULL(file),write?"Write":"Read");
 	if(!lock_server)
 		return (size_t)-1;
 	return do_lock_server(file,repository,write?"Write":"Read", wait);
