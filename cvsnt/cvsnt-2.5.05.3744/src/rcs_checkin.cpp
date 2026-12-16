@@ -962,8 +962,6 @@ int RCS_checkin (RCSNode *rcs, const char *workfile, const char *message, const 
 		commitpt = NULL;
 
 		rcsbuf_close(&rcs->rcsbuf);
-		if(atomic_checkouts)
-			do_modified(lockId_temp,dtext->version,"","HEAD",commitpt?'A':'M');
 		rcs_internal_unlockfile(fout, rcs->path, lockId_temp);
 		free_rcsnode_contents(rcs);
 		RCS_reparsercsfile(rcs);

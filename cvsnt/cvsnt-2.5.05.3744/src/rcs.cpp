@@ -2551,7 +2551,6 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
     char *xtag;
     char *nextvers;
     char *cp;
-	char *v,*branch;
 
     /* make sure we have something to look at... */
     assert (rcs != NULL);
@@ -2559,25 +2558,7 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
 	if(!tag)
 		tag="HEAD";
 
-	/* If the file is stale, get the version we locked, not HEAD */
 	assert(rcs->rcsbuf.lockId);
-
-	if(strchr(tag,'.')) /* This is a dotted name.  Convert to branch name */
-	{
-		branch = RCS_branchfromversion(rcs,tag);
-		if(!branch)
-			branch=xstrdup("HEAD");
-	}
-	else
-		branch = xstrdup(tag);
-
-	if(atomic_checkouts)
-	{
-		do_lock_version(rcs->rcsbuf.lockId, branch, &v);
-		xfree(branch);
-		if(v && v[0])
-			return xstrdup(v);
-	}
 
 	if(!strcmp(tag,"HEAD"))
 		return RCS_head(rcs);
@@ -2841,18 +2822,9 @@ char *RCS_getbranchpoint (RCSNode *rcs, char *target)
  */
 char *RCS_head (RCSNode *rcs)
 {
-	char *v;
     /* make sure we have something to look at... */
     assert (rcs != NULL);
 	assert (rcs->rcsbuf.lockId);
-
-	if(atomic_checkouts)
-	{
-		/* If the file is stale, get the version we locked, not HEAD */
-		do_lock_version(rcs->rcsbuf.lockId, rcs->branch?rcs->branch:"HEAD", &v);
-		if(v && v[0])
-			return xstrdup(v);
-	}
 
 	/*
 	* NOTE: we call getbranch with force_tag_match set to avoid any
@@ -7255,15 +7227,6 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
 
     RCS_copydeltas (rcs, fout, newdtext, insertpt, compress_new_delta);
 	fflush(fout);
-
-	if(newdtext && atomic_checkouts)
-	{
-		Node *vers = findnode (rcs->versions, newdtext->version);
-		RCSVers *vnode = (RCSVers*)vers->data;
-		char *branch = RCS_branchfromversion(rcs,newdtext->version);
-		do_modified(lockId_temp,newdtext->version,insertpt,branch?branch:"HEAD",(vnode->state && !strcmp(vnode->state,RCSDEAD))?'D':'M');
-		xfree(branch);
-	}
 
     rcsbuf_close (&rcs->rcsbuf);
     rcs_internal_unlockfile (fout, rcs->path, lockId_temp);

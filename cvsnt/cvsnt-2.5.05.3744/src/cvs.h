@@ -579,14 +579,11 @@ void lock_tree_for_write (int argc, char **argv, int local, int which, int aflag
 /* See lock.c for description.  */
 void lock_dir_for_write (const char *repository);
 
-/* Send modified report to lockserver */
-int do_modified(size_t lockId, const char *newversion, const char *oldversion, const char *branch, char type);
 /* Is there a local lockserver running */
 int local_lockserver();
 
 /* Single file full lock/unlock */
 size_t do_lock_file(const char *file, const char *repository, int write, int wait);
-int do_lock_version(size_t lockId, const char *branch, char **version);
 int do_unlock_file(size_t lockId);
 
 void lock_register_client(const char *username, const char *root);
@@ -1158,9 +1155,6 @@ extern const char *force_locale;
 
 /* Client force mode flag */
 extern LineType crlf_mode;
-
-/* atomic checkouts */
-extern int atomic_checkouts;
 
 /* Information passed to precommand_proc.  Also called by client in local mode */
 struct precommand_args_t

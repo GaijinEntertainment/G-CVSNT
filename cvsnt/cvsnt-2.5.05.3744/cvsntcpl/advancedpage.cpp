@@ -59,7 +59,6 @@ void CAdvancedPage::DoDataExchange(CDataExchange* pDX)
 	DDX_Control(pDX, IDC_REMOTEINIT, m_btRemoteInit);
 	//}}AFX_DATA_MAP
 	DDX_Control(pDX, IDC_ZEROCONF, m_cbZeroconf);
-	DDX_Control(pDX, IDC_ATOMICCHECKOUTS, m_cbAtomicCheckouts);
 	DDX_Control(pDX, IDC_GLOBALSCRIPT, m_cbGlobalScript);
 	DDX_Control(pDX, IDC_REPLICATION, m_btReplication);
 	DDX_Control(pDX, IDC_REPLICATIONPORT, m_edReplicationPort);
@@ -77,7 +76,6 @@ BEGIN_MESSAGE_MAP(CAdvancedPage, CTooltipPropertyPage)
 	ON_BN_CLICKED(IDC_REMOTEINIT, OnBnClickedRemoteinit)
 	//}}AFX_MSG_MAP
 	ON_CBN_SELENDOK(IDC_ZEROCONF, OnCbnSelendokZeroconf)
-	ON_BN_CLICKED(IDC_ATOMICCHECKOUTS, OnBnClickedAtomiccheckouts)
 	ON_BN_CLICKED(IDC_GLOBALSCRIPT, OnBnClickedGlobalscript)
 	ON_CBN_SELCHANGE(IDC_ZEROCONF, OnCbnSelchangeZeroconf)
 	ON_BN_CLICKED(IDC_REPLICATION, OnBnClickedReplication)
@@ -101,7 +99,6 @@ BOOL CAdvancedPage::OnInitDialog()
 	m_btUnicodeServer.SetCheck(1);
 	m_btReadOnly.SetCheck((t=QueryDword(_T("ReadOnlyServer")))>=0?t:0);
 	m_btRemoteInit.SetCheck((t=QueryDword(_T("RemoteInit")))>=0?t:0);
-	m_cbAtomicCheckouts.SetCheck((t=QueryDword(_T("AtomicCheckouts")))>=0?t:0);
 	m_cbGlobalScript.SetCheck((t=QueryDword(_T("GlobalScriptTrigger")))>=0?t:0);
 
 	TCHAR p[32];
@@ -163,7 +160,6 @@ BOOL CAdvancedPage::OnInitDialog()
 		m_btReadOnly.EnableWindow(FALSE);
 		m_btRemoteInit.EnableWindow(FALSE);
 		m_cbZeroconf.EnableWindow(FALSE);
-		m_cbAtomicCheckouts.EnableWindow(FALSE);
 		m_cbGlobalScript.EnableWindow(FALSE);
 		m_btReplication.EnableWindow(FALSE);
 		m_edReplicationPort.EnableWindow(FALSE);
@@ -200,11 +196,6 @@ BOOL CAdvancedPage::OnApply()
 	dwVal=m_btRemoteInit.GetCheck()?1:0;
 
 	if(RegSetValueEx(g_hServerKey,_T("RemoteInit"),NULL,REG_DWORD,(BYTE*)&dwVal,sizeof(DWORD)))
-		AfxMessageBox(_T("RegSetValueEx failed"),MB_ICONSTOP);
-
-	dwVal=m_cbAtomicCheckouts.GetCheck()?1:0;
-
-	if(RegSetValueEx(g_hServerKey,_T("AtomicCheckouts"),NULL,REG_DWORD,(BYTE*)&dwVal,sizeof(DWORD)))
 		AfxMessageBox(_T("RegSetValueEx failed"),MB_ICONSTOP);
 
 	dwVal=m_cbGlobalScript.GetCheck()?1:0;
@@ -295,11 +286,6 @@ void CAdvancedPage::OnBnClickedRemoteinit()
 
 
 void CAdvancedPage::OnCbnSelendokZeroconf()
-{
-	SetModified();
-}
-
-void CAdvancedPage::OnBnClickedAtomiccheckouts()
 {
 	SetModified();
 }

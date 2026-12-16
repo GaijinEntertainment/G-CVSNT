@@ -386,49 +386,6 @@ int do_unlock_file(size_t lockId)
 	return 0;
 }
 
-int do_lock_version(size_t lockId, const char *branch, char **version)
-{
- 	char line[1024],*p,*q;
-
-	if(!lock_server)
-	{
-		if(version)
-			*version=NULL;
-		return 0;
-	}
-
- 	switch(lock_server_command(line,sizeof(line),"Version %u|%s\n",lockId,branch))
- 	{
- 	case 0:
-		if(version)
-		{
-			p=strchr(line,'(');
-			if(!p)
-				*version=NULL;
-			else
-			{
-				p++;
-				q=strchr(p,')');
-				if(!q)
-					*version=NULL;
-				else
-				{
-					*version=(char*)xmalloc((q-p)+1);
-					strncpy(*version,p,q-p);
-					(*version)[q-p]='\0';
-				}
-			}
-		}
- 		break;
- 	case 1:
-		error(1,0,"Version request failed: %s", line+4);
- 		return -1;
- 	default:
- 		error(1,0,"Unknown response from lock server: %s", line+4);
- 	}
-	return 0;
-}
-
 /* Return a newly malloc'd string containing the name of the lock for the
    repository REPOSITORY and the lock file name within that directory
    NAME.  Also create the directories in which to put the lock file
@@ -1280,22 +1237,6 @@ void lock_dir_for_write (const char *repository)
 	(void) addnode (locked_list, node);
 	Writer_Lock (locked_list);
     }
-}
-
-int do_modified(size_t lockId, const char *version, const char *oldversion, const char *branch, char type)
-{
-	if(lock_server)
-	{
-		char line[1024];
-		switch(lock_server_command(line,sizeof(line),"Modified %s|%d|%s|%s|%s\n",(type=='A')?"Added":(type=='D')?"Deleted":"",lockId,branch,version,oldversion))
-		{
-			case 0:
-				break;
-			default:
-				error(1,0,"Couldn't send Modified to lock server: %s",line+4);
-		}
-	}
-	return 0;
 }
 
 int local_lockserver()

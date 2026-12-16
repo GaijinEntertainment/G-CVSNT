@@ -60,9 +60,7 @@ protected:
 public:
 	CComboBox m_cbZeroconf;
 	afx_msg void OnCbnSelendokZeroconf();
-	CButton m_cbAtomicCheckouts;
 	CButton m_cbGlobalScript;
-	afx_msg void OnBnClickedAtomiccheckouts();
 	afx_msg void OnBnClickedGlobalscript();
 	afx_msg void OnCbnSelchangeZeroconf();
 	CButton m_btReplication;

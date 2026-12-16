@@ -8,6 +8,7 @@ category: logic
 verdict: CONFIRMED
 fix_size_loc: 3
 behavior_change: yes
+status: removed with AtomicCheckouts
 ---
 
 # `commitpt` is set to NULL four lines before `commitpt?'A':'M'` is evaluated, so the lock server is never told "Added"
