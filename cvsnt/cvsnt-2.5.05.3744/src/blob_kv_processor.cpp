@@ -80,7 +80,15 @@ struct KVNetworkProcessor:public BlobNetworkProcessor
   KVNetworkProcessor(const UrlProvider& provider_, int id_):provider(provider_), id(id_){}
   ~KVNetworkProcessor() { stop_blob_push_client(client); }
 
-  bool start() {return is_valid(client) ? true : init(); }
+  bool start()
+  {
+    if (attempt >= provider.attemptsCount(id))
+    {
+      stop_blob_push_client(client);
+      attempt = 0;
+    }
+    return is_valid(client) || init();
+  }
   bool attemptReconnect(int attemptNo)
   {
     if (attemptNo >= provider.attemptsCount(id))
