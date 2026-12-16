@@ -338,7 +338,6 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
       </PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="src\blob_http_processor.cpp" />
     <ClCompile Include="src\blob_kv_processor.cpp" />
     <ClCompile Include="src\blob_operations.cpp" />
     <ClCompile Include="src\buffer.cpp">

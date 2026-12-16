@@ -115,13 +115,8 @@ master when the override fails, and uploads ignore the override entirely — an 
 talks to the master (`getNext` with `id < 0` returns the last URL,
 `src/download_blob_to.cpp:216-222`).
 
-Two transport back-ends implement `BlobNetworkProcessor` (`src/blob_network_processor.h`):
-
-* `src/blob_kv_processor.cpp` — the native `blob_push` TCP protocol (`host@port`)
-* `src/blob_http_processor.cpp` — HTTP GET only, using the vendored `src/httplib.h`. Uploading is a
-  stub (`canUpload()` returns `false`, `src/blob_http_processor.cpp:8`) and the back-end is never
-  selected: `BackgroundProcessor::init()` constructs only `get_kv_processor`
-  (`src/download_blob_to.cpp:292`). The file compiles but is currently unreachable.
+One transport back-end implements `BlobNetworkProcessor` (`src/blob_network_processor.h`):
+`src/blob_kv_processor.cpp`, the native `blob_push` TCP protocol (`host@port`).
 
 ## 2. The `blob_push` protocol
 

@@ -50,7 +50,6 @@ sending requests) and the server half (executing against the repository), separa
 | `classify.cpp`, `vers_ts.cpp` | | Deciding a file's state (up-to-date / modified / needs merge / …) |
 | `exclude.cpp` | | Local-only `.cvsexclude` filtering of the working copy (client side) |
 | `hash.cpp` | 521 | The `List`/`Node` container used pervasively for entries, files, directories |
-| `httplib.h` | 6707 | Vendored single-header HTTP client, used by the HTTP blob back-end |
 
 #### Gaijin-specific files in `src/`
 
@@ -60,7 +59,6 @@ sending requests) and the server half (executing against the repository), separa
 | `blob_operations.cpp` | Reference encode/decode, session MAC |
 | `blob_network_processor.h` | `BlobNetworkProcessor` / `UrlProvider` interfaces |
 | `blob_kv_processor.cpp` | Native `blob_push` transport |
-| `blob_http_processor.cpp` | HTTP transport |
 | `download_blob_to.cpp` | Client download orchestration, worker threads, URL failover |
 | `rcs_cvt_kB.cpp` | `-kB` conversion helpers |
 | `concurrent_queue.h` | Work queue for parallel downloads |
