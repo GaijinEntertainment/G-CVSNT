@@ -791,8 +791,7 @@ def t_tag_move_delete(r):
     check_eq(read(os.path.join(wc, "a.txt")), "one\ntwo\nthree\n", "content back on head")
 
 
-@xfail("a plain tag parses each ,v file two times, not three",
-       "tag_fileproc holds a second reference, so RCS_rewrite parses the file again after the write")
+@test("a plain tag parses each ,v file two times, not three")
 def t_tag_parse_count(r):
     r.import_tree("m", {"a.txt": "one" + chr(10)})
     wc = r.checkout("m")
