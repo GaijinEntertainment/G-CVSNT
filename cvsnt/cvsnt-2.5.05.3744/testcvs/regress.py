@@ -791,6 +791,33 @@ def t_tag_move_delete(r):
     check_eq(read(os.path.join(wc, "a.txt")), "one\ntwo\nthree\n", "content back on head")
 
 
+@xfail("a plain tag parses each ,v file two times, not three",
+       "tag_fileproc holds a second reference, so RCS_rewrite parses the file again after the write")
+def t_tag_parse_count(r):
+    r.import_tree("m", {"a.txt": "one" + chr(10)})
+    wc = r.checkout("m")
+
+    def opens(args):
+        _, out = r.cvs(["-t", "-t", "-t"] + args, cwd=wc)
+        return sum(1 for l in out.split(chr(10)) if "rcsbuf_open(" in l and "/m/a.txt,v)" in l)
+
+    def tag_rev(name):
+        _, out = r.cvs(["log", "a.txt"], cwd=wc)
+        m = re.search(r"^\t%s: (\S+)" % name, out, re.M)
+        return m.group(1) if m else None
+
+    check_eq(opens(["tag", "T1"]), 2, "opens of a.txt,v in cvs tag T1")
+    check_eq(opens(["tag", "-b", "B1"]), 2, "opens of a.txt,v in cvs tag -b B1")
+    write(os.path.join(wc, "a.txt"), "one" + chr(10) + "two" + chr(10))
+    r.cvs(["commit", "-m", "second"], cwd=wc)
+    check_eq(tag_rev("T1"), "1.1.1.1", "revision of T1 before the move")
+    check_eq(opens(["tag", "-F", "T1"]), 2, "opens of a.txt,v in cvs tag -F T1")
+    check_eq(tag_rev("T1"), "1.2", "revision of T1 after the move")
+    check_eq(opens(["tag", "-d", "T1"]), 2, "opens of a.txt,v in cvs tag -d T1")
+    check_eq(tag_rev("T1"), None, "revision of T1 after tag -d")
+    check_eq(tag_rev("B1"), "1.1.1.1.0.2", "revision of B1 after the tag commands")
+
+
 @test("text file bigger than the RCS parse buffer round trips")
 def t_large_text(r):
     # ~205 KiB, which crosses several 64 KiB RCSBUF_BUFSIZE boundaries in
