@@ -57,7 +57,7 @@ static void RCS_get_rev_list(RevStringList &lst, RCSNode *rcs, char *rev)
   do
   {
     /* Find the delta node for this revision. */
-    p = findnode (rcs->versions, rev);
+    p = RCS_findversion (rcs, rev);
     if (p == NULL)
       error (1, 0, "error parsing repository file %s, file may be corrupt.", rcs->path);
 
@@ -160,7 +160,7 @@ static void RCS_extract_rev_data(RCSNode *rcs, RCSVers *rev, RevStringList &lst,
       isnext = 1;
 
       /* look up the revision */
-      node = findnode (rcs->versions, key);
+      node = RCS_findversion (rcs, key);
       if (node == NULL)
         error (1, 0,"mismatch in rcs file %s between deltas and deltatexts", fn_root(rcs->path));
 
@@ -411,7 +411,7 @@ static bool should_try_convert(RCSNode *rcs, bool &packed)
   RCSVers *vers;
   kflag expand;
 
-  Node *vp = findnode (rcs->versions, rcs->head);
+  Node *vp = RCS_findversion (rcs, rcs->head);
   if (vp == NULL)
     error (1, 0, "internal error: no revision information for %s", rcs->head);
   vers = (RCSVers *) vp->data;
@@ -440,6 +440,7 @@ static bool should_try_convert(RCSNode *rcs, bool &packed)
 
 static void RCS_convert_to_new_binary(RCSNode *rcs)
 {
+  rcsbuf_setpos_to_delta_base (rcs);
   bool packed = true;
   if (!should_try_convert(rcs, packed))
     return;
@@ -454,7 +455,7 @@ static void RCS_convert_to_new_binary(RCSNode *rcs)
     if (! rcsbuf_getrevnum (&rcs->rcsbuf, &key))
       break;
 
-    vers = findnode (rcs->versions, key);
+    vers = RCS_findversion (rcs, key);
     if (vers == NULL)
       error (1, 0, "mismatch in rcs file %s between deltas and deltatexts", fn_root(rcs->path));
 

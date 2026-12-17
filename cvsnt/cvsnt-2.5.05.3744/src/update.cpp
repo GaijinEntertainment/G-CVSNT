@@ -1606,7 +1606,7 @@ int checkout_file (struct file_info *finfo, Vers_TS *vers_ts, int adding,
 	file_is_dead = RCS_isdead (vers_ts->srcfile, vers_ts->vn_rcs);
 	if(file_is_dead && resurrect)
 	{
-		Node *p = findnode(finfo->rcs->versions, vers_ts->vn_rcs);
+		Node *p = RCS_findversion (finfo->rcs, vers_ts->vn_rcs);
 		RCSVers *vers = (RCSVers *) p->data;
 
 		file_is_dead = 0;
@@ -2474,7 +2474,7 @@ static char *getmergepoint(RCSNode *rcs, const char *baserev, const char *headre
 	RCSVers *v;
 
     head = RCS_branch_head(rcs, headrev);
-    p = findnode(rcs->versions, head);
+    p = RCS_findversion (rcs, head);
     xfree(head);
 
 	if(numdots(headrev)>1)
@@ -2483,7 +2483,7 @@ static char *getmergepoint(RCSNode *rcs, const char *baserev, const char *headre
 		*(strrchr(branchbase,'.')+1)='\0';
 		strcat(branchbase,"1");
 
-		basenode = findnode(rcs->versions, branchbase);
+		basenode = RCS_findversion (rcs, branchbase);
 		xfree(branchbase);
 	}
 
@@ -2511,7 +2511,7 @@ static char *getmergepoint(RCSNode *rcs, const char *baserev, const char *headre
 		if(!basenode) /* If we're on the main branch */
 		{
 			if (vers->next != NULL)
-				p = findnode (rcs->versions, vers->next);
+				p = RCS_findversion (rcs, vers->next);
 			else
 				p =  NULL;
 		}
@@ -2525,7 +2525,7 @@ static char *getmergepoint(RCSNode *rcs, const char *baserev, const char *headre
 					break;					
 				if(!strcmp(v->next,vers->version))
 					break;
-				p = findnode (rcs->versions, v->next);
+				p = RCS_findversion (rcs, v->next);
 			} while(p);
 			if(!v->next)
 				p=NULL;
@@ -2617,7 +2617,7 @@ bool bound_merge_by_bugid(RCSNode *rcs, const char *&rev1, const char *&rev2, co
 	
 	TRACE(3,"bound_merge_by_bugid start: %s -> %s",rev1,rev2);
 	startnode=endnode=NULL;
-	node = findnode(rcs->versions, rev2);
+	node = RCS_findversion (rcs, rev2);
 	if(numdots(rev2)>1)
 		main_branch = false;
 	else
@@ -2638,7 +2638,7 @@ bool bound_merge_by_bugid(RCSNode *rcs, const char *&rev1, const char *&rev2, co
 			endnode = node;
 		}
 
-		node = previous_version(rcs->versions,vers);
+		node = previous_version(RCS_versions (rcs),vers);
 	}
 	if(!startnode)
 	{
@@ -2647,7 +2647,7 @@ bool bound_merge_by_bugid(RCSNode *rcs, const char *&rev1, const char *&rev2, co
 	}
 	xfree(rev1);
 	xfree(rev2);
-	endnode = previous_version(rcs->versions,(RCSVers*)endnode->data);
+	endnode = previous_version(RCS_versions (rcs),(RCSVers*)endnode->data);
 	rev1=xstrdup(endnode->key);
 	rev2=xstrdup(startnode->key);
 	TRACE(3,"bound_merge_by_bugid end: %s -> %s",rev1,rev2);
@@ -3278,7 +3278,7 @@ int special_file_mismatch (struct file_info *finfo, const char *rev1, const char
 	}
     else
     {
-	n = findnode (finfo->rcs->versions, rev1);
+	n = RCS_findversion (finfo->rcs, rev1);
 	vp = (RCSVers *) n->data;
 
 	n = findnode (vp->other_delta, "permissions");
@@ -3298,7 +3298,7 @@ int special_file_mismatch (struct file_info *finfo, const char *rev1, const char
 	}
     else
     {
-	n = findnode (finfo->rcs->versions, rev2);
+	n = RCS_findversion (finfo->rcs, rev2);
 	vp = (RCSVers *) n->data;
 
 	n = findnode (vp->other_delta, "permissions");

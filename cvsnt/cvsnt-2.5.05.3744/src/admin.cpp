@@ -734,7 +734,7 @@ static int admin_fileproc (void *callerdat, struct file_info *finfo)
 		revnum = RCS_gettag (rcs, rev, 1, NULL);
 		if (revnum != NULL)
 		{
-		    n = findnode (rcs->versions, revnum);
+		    n = RCS_findversion (rcs, revnum);
 		    xfree (revnum);
 		}
 		else
@@ -774,7 +774,7 @@ static int admin_fileproc (void *callerdat, struct file_info *finfo)
 		*p++ = ':';
 		msg = p;
 
-		n = findnode (rcs->versions, rev);
+		n = RCS_findversion (rcs, rev);
 		xfree (rev);
 		delta = (RCSVers *) n->data;
 		if (delta->text == NULL)

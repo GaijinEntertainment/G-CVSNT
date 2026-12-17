@@ -255,6 +255,9 @@ RCSNode *RCS_parse (const char *file, const char *repos);
 RCSNode *RCS_parsercsfile (char *rcsfile);
 void RCS_fully_parse (RCSNode *);
 void RCS_setdesc (RCSNode *rcs, const char *desc);
+Node *RCS_findversion (RCSNode *rcs, const char *rev);
+List *RCS_versions (RCSNode *rcs);
+const char *RCS_getdesc (RCSNode *rcs);
 extern int RCS_setattic (RCSNode *rcs);
 
 enum

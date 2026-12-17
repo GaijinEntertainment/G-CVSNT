@@ -573,6 +573,21 @@ void RCS_setdesc (RCSNode *rcs, const char *desc)
 	rcs->free_desc = true;
 }
 
+Node *RCS_findversion (RCSNode *rcs, const char *rev)
+{
+  return findnode (rcs->versions, rev);
+}
+
+List *RCS_versions (RCSNode *rcs)
+{
+  return rcs->versions;
+}
+
+const char *RCS_getdesc (RCSNode *rcs)
+{
+  return rcs->desc;
+}
+
 /*
  * Fully parse the RCS file.  Store all keyword/value pairs, fetch the
  * log messages for each revision, and fetch add and delete counts for
@@ -587,6 +602,7 @@ void RCS_setdesc (RCSNode *rcs, const char *desc)
 
 void RCS_fully_parse (RCSNode *rcs)
 {
+    rcsbuf_setpos_to_delta_base (rcs);
     while (1)
     {
 		char *key, *value;
@@ -598,7 +614,7 @@ void RCS_fully_parse (RCSNode *rcs)
 		if (! rcsbuf_getrevnum (&rcs->rcsbuf, &key))
 			break;
 
-		vers = findnode (rcs->versions, key);
+		vers = RCS_findversion (rcs, key);
 		if (vers == NULL)
 			error (1, 0,
 			"mismatch in rcs file %s between deltas and deltatexts",
@@ -2205,7 +2221,7 @@ char *RCS_gettag (RCSNode *rcs, const char *symtag, int force_tag_match, int *si
 		Node *p;
 
 		/* we have a revision tag, so make sure it exists */
-		p = findnode (rcs->versions, tag);
+		p = RCS_findversion (rcs, tag);
 		if (p != NULL)
 		{
 			/* We have found a numeric revision for the revision tag.
@@ -2595,7 +2611,7 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
 	{
 	    if (strncmp (xtag, cp, strlen (xtag)) == 0)
 		break;
-	    p = findnode (rcs->versions, cp);
+	    p = RCS_findversion (rcs, cp);
 	    if (p == NULL)
 	    {
 		xfree (xtag);
@@ -2622,7 +2638,7 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
     *cp = '\0';
 
     /* look up the revision this branch is based on */
-    p = findnode (rcs->versions, tag);
+    p = RCS_findversion (rcs, tag);
 
     /* put the . back so we have the branch again */
     *cp = '.';
@@ -2662,7 +2678,7 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
     nextvers = p->key;
     do
     {
-	p = findnode (rcs->versions, nextvers);
+	p = RCS_findversion (rcs, nextvers);
 	if (p == NULL)
 	{
 	    /* a link in the chain is missing - return head or NULL */
@@ -2753,7 +2769,7 @@ char *RCS_getbranchpoint (RCSNode *rcs, char *target)
 	    ;
     *bp = '\0';
 
-    vp = findnode (rcs->versions, branch);
+    vp = RCS_findversion (rcs, branch);
     if (vp == NULL)
     {
 	error (0, 0, "%s: can't find branch point %s", fn_root(rcs->path), target);
@@ -2844,7 +2860,7 @@ char *RCS_getdate (RCSNode * rcs, const char *date, int force_tag_match)
     /* otherwise if we have a trunk, try it */
     if (rcs->head)
     {
-	p = findnode (rcs->versions, rcs->head);
+	p = RCS_findversion (rcs, rcs->head);
 	while (p != NULL)
 	{
 	    /* if the date of this one is before date, take it */
@@ -2857,7 +2873,7 @@ char *RCS_getdate (RCSNode * rcs, const char *date, int force_tag_match)
 
 	    /* if there is a next version, find the node */
 	    if (vers->next != NULL)
-		p = findnode (rcs->versions, vers->next);
+		p = RCS_findversion (rcs, vers->next);
 	    else
 		p = (Node *) NULL;
 	}
@@ -2878,7 +2894,7 @@ char *RCS_getdate (RCSNode * rcs, const char *date, int force_tag_match)
 	   1.1.1.1 version, then return 1.1.  This happens when the first
 	   version of a file is created by a regular cvs add and commit,
 	   and there is a subsequent cvs import of the same file.  */
-	p = findnode (rcs->versions, "1.1.1.1");
+	p = RCS_findversion (rcs, "1.1.1.1");
 	if (p)
 	{
 	    vers = (RCSVers *) p->data;
@@ -2930,7 +2946,7 @@ static char *RCS_getdatebranch (RCSNode *rcs, const char *date, const char *bran
 
     assert (rcs != NULL);
 
-    p = findnode (rcs->versions, xrev);
+    p = RCS_findversion (rcs, xrev);
     xfree (xrev);
     if (p == NULL)
 	return (NULL);
@@ -2962,7 +2978,7 @@ static char *RCS_getdatebranch (RCSNode *rcs, const char *date, const char *bran
 	return xstrdup (cur_rev);
     }
 
-    p = findnode (rcs->versions, p->key);
+    p = RCS_findversion (rcs, p->key);
 
     /* walk the next pointers until you find the end, or the date is too late */
     while (p != NULL)
@@ -2975,7 +2991,7 @@ static char *RCS_getdatebranch (RCSNode *rcs, const char *date, const char *bran
 
 	/* if there is a next version, find the node */
 	if (vers->next != NULL)
-	    p = findnode (rcs->versions, vers->next);
+	    p = RCS_findversion (rcs, vers->next);
 	else
 	    p = (Node *) NULL;
     }
@@ -3008,7 +3024,7 @@ List *RCS_getproplist(RCSNode *rcs, const char *rev)
 		plist = RCS_properties(rcs);
 	else
 	{
-	    Node *p = findnode (rcs->versions, rev);
+	    Node *p = RCS_findversion (rcs, rev);
 		if(p)
 		{
 			RCSVers *ver = (RCSVers*)p->data;
@@ -3046,7 +3062,7 @@ bool RCS_setprop (RCSNode *rcs, const char *rev, const char *prop, const char *v
 			plist = rcs->properties = getlist();
 		else
 		{
-		    Node *p = findnode (rcs->versions, rev);
+		    Node *p = RCS_findversion (rcs, rev);
 			if(!p)
 				return false;
 			RCSVers *ver = (RCSVers*)p->data;
@@ -3112,7 +3128,7 @@ time_t RCS_getrevtime (RCSNode *rcs, const char *rev, char *date, int fudge)
     assert (rcs != NULL);
 
     /* look up the revision */
-    p = findnode (rcs->versions, rev);
+    p = RCS_findversion (rcs, rev);
     if (p == NULL)
 	return (-1);
     vers = (RCSVers *) p->data;
@@ -3217,7 +3233,7 @@ static char *translate_symtag (RCSNode *rcs, const char *tag)
 			tag++;
 		}
 
-	    head = rcs->versions->list;
+	    head = RCS_versions (rcs)->list;
 		oldvers = NULL;
 	    for (p = head->next; p != head; p = p->next)
 		{
@@ -3666,7 +3682,7 @@ int RCS_isdead (RCSNode *rcs, const char *tag)
     Node *p;
     RCSVers *version;
 
-    p = findnode (rcs->versions, tag);
+    p = RCS_findversion (rcs, tag);
     if (p == NULL)
 	return (0);
 
@@ -3687,7 +3703,7 @@ char *RCS_getexpand(RCSNode *rcs, const char *vn_rcs)
 	
 	if(vn_rcs && rcs)
 	{
-		node=findnode(rcs->versions,vn_rcs);
+		node=RCS_findversion (rcs, vn_rcs);
 		if(node)
 		{
 			v=(RCSVers*)node->data;
@@ -4354,7 +4370,7 @@ int RCS_checkout_raw_value (RCSNode *rcs, const char *&rev, int &free_rev,
     {
       RCSVers *vers;
 
-      vp = findnode (rcs->versions, rcs->head);
+      vp = RCS_findversion (rcs, rcs->head);
       if (vp == NULL)
       	error (1, 0, "internal error: no revision information for %s",
       	rev == NULL ? rcs->head : rev);
@@ -4405,7 +4421,7 @@ int RCS_checkout_raw_value (RCSNode *rcs, const char *&rev, int &free_rev,
   {
   	RCSVers *vers;
 
-  	vp = findnode (rcs->versions, rev == NULL ? rcs->head : rev);
+  	vp = RCS_findversion (rcs, rev == NULL ? rcs->head : rev);
   	if (vp == NULL)
   		error (1, 0, "internal error: no revision information for %s",
   		rev == NULL ? rcs->head : rev);
@@ -4484,7 +4500,7 @@ static RCSVers *RCS_findlock_or_tip (RCSNode *rcs)
     if (lock != NULL)
     {
 	/* Found an old lock, but check that the revision still exists. */
-	p = findnode (rcs->versions, lock->key);
+	p = RCS_findversion (rcs, lock->key);
 	if (p == NULL)
 	{
 	    error (0, 0, "%s: can't unlock nonexistent revision %s",
@@ -4509,7 +4525,7 @@ static RCSVers *RCS_findlock_or_tip (RCSNode *rcs)
 	const char *bra = RCS_getbranch (rcs, rcs->branch, 0);
 	if(bra)
 	{
-		p = findnode (rcs->versions, bra);
+		p = RCS_findversion (rcs, bra);
 		xfree(bra);
 		return (RCSVers *) p->data;
 	}
@@ -4626,7 +4642,7 @@ static char *RCS_addbranch (RCSNode *rcs, const char *branch)
     }
 
     /* Find the branch rooted at BRANCHPOINT. */
-    nodep = findnode (rcs->versions, branchpoint);
+    nodep = RCS_findversion (rcs, branchpoint);
     if (nodep == NULL)
     {
 	error (0, 0, "%s: can't find branch point %s", fn_root(rcs->path), branchpoint);
@@ -4907,7 +4923,7 @@ int RCS_lock (RCSNode *rcs, const char *rev, int lock_quiet)
     /* Make sure that the desired revision exists.  Technically,
        we can update the locks list without even checking this,
        but RCS 5.7 did this.  And it can't hurt. */
-    if (xrev == NULL || findnode (rcs->versions, xrev) == NULL)
+    if (xrev == NULL || RCS_findversion (rcs, xrev) == NULL)
     {
 		if (!lock_quiet)
 			error (0, 0, "%s: revision %s absent", fn_root(rcs->path), rev);
@@ -5145,7 +5161,7 @@ int RCS_exist_rev (RCSNode *rcs, const char *rev)
 
     assert (rcs != NULL);
 
-    if (findnode(rcs->versions, rev) != 0)
+    if (RCS_findversion (rcs, rev) != 0)
 	return 1;
 
     if (walklist (RCS_symbols(rcs), findtag, (void*)rev) != 0)
@@ -5805,7 +5821,7 @@ void RCS_deltas (RCSNode *rcs, FILE *fp, struct rcsbuffer *rcsbuf, const char *v
 			isnext = 1;
 
 			/* look up the revision */
-			node = findnode (rcs->versions, key);
+			node = RCS_findversion (rcs, key);
 			if (node == NULL)
 				error (1, 0,"mismatch in rcs file %s between deltas and deltatexts", fn_root(rcs->path));
 
@@ -6393,7 +6409,7 @@ static Deltatext *RCS_getdeltatext (RCSNode *rcs, FILE *fp, struct rcsbuffer *rc
 	    error (1, 0, "%s: unexpected EOF", fn_root(rcs->path));
     }
 
-    p = findnode (rcs->versions, num);
+    p = RCS_findversion (rcs, num);
     if (p == NULL)
 	error (1, 0, "mismatch in rcs file %s between deltas and deltatexts",
 	       fn_root(rcs->path));
@@ -6692,7 +6708,7 @@ static void RCS_putdtree (RCSNode *rcs, char *rev, FILE *fp)
 	do
 	{
 		/* Find the delta node for this revision. */
-		p = findnode (rcs->versions, rev);
+		p = RCS_findversion (rcs, rev);
 		if (p == NULL)
 		{
 			error (1, 0,
@@ -6822,7 +6838,7 @@ static void RCS_copydeltas(RCSNode *rcs, FILE *fout, Deltatext *newdtext, char *
 
     /* Count the number of versions for which we have to do some
        special operation.  */
-    actions = walklist (rcs->versions, count_delta_actions, (void *) NULL);
+    actions = walklist (RCS_versions (rcs), count_delta_actions, (void *) NULL);
 
     /* Make a note of whether NEWDTEXT should be inserted
        before or after its INSERTPT. */
@@ -6848,7 +6864,7 @@ static void RCS_copydeltas(RCSNode *rcs, FILE *fout, Deltatext *newdtext, char *
 	    insertpt = NULL;
 	}
 
-	np = findnode (rcs->versions, dtext->version);
+	np = RCS_findversion (rcs, dtext->version);
 	dadmin = (RCSVers *) np->data;
 
 	/* If this revision has been outdated, just skip it. */
@@ -7205,7 +7221,7 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
 
 	if(newdtext && atomic_checkouts)
 	{
-		Node *vers = findnode (rcs->versions, newdtext->version);
+		Node *vers = RCS_findversion (rcs, newdtext->version);
 		RCSVers *vnode = (RCSVers*)vers->data;
 		char *branch = RCS_branchfromversion(rcs,newdtext->version);
 		do_modified(lockId_temp,newdtext->version,insertpt,branch?branch:"HEAD",(vnode->state && !strcmp(vnode->state,RCSDEAD))?'D':'M');
@@ -7535,7 +7551,7 @@ static void RCS_putrtree (RCSNode *rcs, char *rev, FILE *fp, const char *basefil
 	do
 	{
 		/* Find the delta node for this revision. */
-		p = findnode (rcs->versions, rev);
+		p = RCS_findversion (rcs, rev);
 		if (p == NULL)
 		{
 			error (1, 0,

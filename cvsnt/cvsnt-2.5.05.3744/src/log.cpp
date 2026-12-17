@@ -908,10 +908,10 @@ static int log_fileproc (void *callerdat, struct file_info *finfo)
 	   earlier.  The log_fix_singledate routine will fill in the
 	   start date for each specific revision.  */
 	if (log_data->singledatelist != NULL)
-	    walklist (rcsfile->versions, log_fix_singledate,
+	    walklist (RCS_versions (rcsfile), log_fix_singledate,
 		      (void *) &log_data_and_rcs);
 
-	selected_revision_count = walklist (rcsfile->versions, log_count_print,
+	selected_revision_count = walklist (RCS_versions (rcsfile), log_count_print,
 				      (void *) &log_data_and_rcs);
 
 	if(selected_revision_count || !log_data->supress_revisions)
@@ -1067,7 +1067,7 @@ static int log_fileproc (void *callerdat, struct file_info *finfo)
 		xfree(exp);
 
 		cvs_output ("\ntotal revisions: ", 0);
-		sprintf (buf, "%d", walklist (rcsfile->versions, log_count, NULL));
+		sprintf (buf, "%d", walklist (RCS_versions (rcsfile), log_count, NULL));
 		cvs_output (buf, 0);
 
 		if (! log_data->header && ! log_data->long_header)
@@ -1083,13 +1083,13 @@ static int log_fileproc (void *callerdat, struct file_info *finfo)
 		if (! log_data->header || log_data->long_header)
 		{
 		cvs_output ("description:\n", 0);
-		if (rcsfile->desc != NULL)
-			cvs_output (rcsfile->desc, 0);
+		if (RCS_getdesc (rcsfile) != NULL)
+			cvs_output (RCS_getdesc (rcsfile), 0);
 		}
 
 		if (! log_data->header && ! log_data->long_header && rcsfile->head != NULL)
 		{
-		p = findnode (rcsfile->versions, rcsfile->head);
+		p = RCS_findversion (rcsfile, rcsfile->head);
 		if (p == NULL)
 			error (1, 0, "can not find head revision in `%s'",
 			fn_root(finfo->fullname));
@@ -1103,7 +1103,7 @@ static int log_fileproc (void *callerdat, struct file_info *finfo)
 			p = NULL;
 			else
 			{
-			p = findnode (rcsfile->versions, vers->next);
+			p = RCS_findversion (rcsfile, vers->next);
 			if (p == NULL)
 				error (1, 0, "can not find next revision `%s' in `%s'",
 				vers->next, fn_root(finfo->fullname));
@@ -1545,7 +1545,7 @@ static int log_fix_singledate (Node *p, void *closure)
     struct datelist *holdsingle, *holddate;
     int requested;
 
-    pv = findnode (data->rcs->versions, p->key);
+    pv = RCS_findversion (data->rcs, p->key);
     if (pv == NULL)
 	error (1, 0, "missing version `%s' in RCS file `%s'",
 	       p->key, fn_root(data->rcs->path));
@@ -1597,7 +1597,7 @@ static int log_count_print (Node *p, void *closure)
     struct log_data_and_rcs *data = (struct log_data_and_rcs *) closure;
     Node *pv;
 
-    pv = findnode (data->rcs->versions, p->key);
+    pv = RCS_findversion (data->rcs, p->key);
     if (pv == NULL)
 	error (1, 0, "missing version `%s' in RCS file `%s'",
 	       p->key, fn_root(data->rcs->path));
@@ -1617,7 +1617,7 @@ static void log_tree (struct log_data *log_data, struct revlist *revlist, RCSNod
     Node *p;
     RCSVers *vnode;
 
-    p = findnode (rcs->versions, ver);
+    p = RCS_findversion (rcs, ver);
     if (p == NULL)
 	error (1, 0, "missing version `%s' in RCS file `%s'",
 	       ver, fn_root(rcs->path));
@@ -1648,7 +1648,7 @@ static void log_abranch (struct log_data *log_data, struct revlist *revlist, RCS
     Node *p;
     RCSVers *vnode;
 
-    p = findnode (rcs->versions, ver);
+    p = RCS_findversion (rcs, ver);
     if (p == NULL)
 	error (1, 0, "missing version `%s' in RCS file `%s'",
 	       ver, fn_root(rcs->path));
@@ -1717,7 +1717,7 @@ static void log_version (struct log_data *log_data, struct revlist *revlist, RCS
 	Node *nextp;
 	RCSVers *nextver;
 
-	nextp = findnode (rcs->versions, ver->next);
+	nextp = RCS_findversion (rcs, ver->next);
 	if (nextp == NULL)
 	    error (1, 0, "missing version `%s' in `%s'", ver->next,
 		   fn_root(rcs->path));
