@@ -1351,6 +1351,41 @@ def t_history_unwritable(r):
     check("cannot write to history file" in out,
           "no warning about the history file")
 
+@test("tag, rtag and update -r work with a read-only CVSROOT/val-tags and do not write it")
+def t_val_tags_not_written(r):
+    import stat
+    r.import_tree("m", {"a.txt": "one" + chr(10)})
+    wc = r.checkout("m")
+    vt = os.path.join(r.repo, "CVSROOT", "val-tags")
+    if os.path.isfile(vt):
+        os.chmod(vt, stat.S_IREAD | stat.S_IWRITE)
+    write(vt, "LEGACY y\n")
+    os.chmod(vt, stat.S_IREAD)
+    try:
+        tag_result = r.cvs(["tag", "T1"], cwd=wc, expect_ok=False)
+        rtag_result = r.cvs(["rtag", "R1", "m"], expect_ok=False)
+        write(os.path.join(wc, "a.txt"), "one\ntwo\n")
+        r.cvs(["commit", "-m", "second"], cwd=wc)
+        update_result = r.cvs(["update", "-r", "T1"], cwd=wc, expect_ok=False)
+    finally:
+        os.chmod(vt, stat.S_IREAD | stat.S_IWRITE)
+
+    for cmd, (rc, out) in (("tag", tag_result), ("rtag", rtag_result),
+                           ("update", update_result)):
+        check_eq(rc, 0, "%s failed with a read-only val-tags file:\n%s" % (cmd, out))
+        check("val-tags" not in out, "%s mentioned val-tags:\n%s" % (cmd, out))
+    check_eq(read(vt), "LEGACY y\n", "val-tags content")
+    check_eq(read(os.path.join(wc, "a.txt")), "one" + chr(10), "content at T1")
+    _, out = r.cvs(["status", "a.txt"], cwd=wc)
+    check(re.search(r"Sticky Tag:\s+T1 \(revision: 1\.1\.1\.1\)", out) is not None
+          and "Status: Up-to-date" in out,
+          "a.txt is not up to date at T1 after update -r T1:\n" + out)
+
+    _, out = r.cvs(["log", "a.txt"], cwd=wc)
+    for tag in ("T1", "R1"):
+        m = re.search(r"^\t%s:\s*(\S+)$" % tag, out, re.M)
+        check(m is not None, "%s missing from symbolic names:\n%s" % (tag, out))
+
 @test("a modules line ending in a separator parses (line2argv bounds)")
 def t_modules_trailing_separator(r):
     # line2argv is what parses CVSROOT/modules (modules.cpp).  Its old
