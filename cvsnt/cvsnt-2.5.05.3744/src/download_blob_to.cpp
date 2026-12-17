@@ -391,7 +391,7 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
       return false;
     }
     std::string err;
-    char buf[512];
+    char buf[4096];
     caddressed_fs::DownloadBlobInfo info;
     char hashCtx[HASH_CONTEXT_SIZE];
     if (validate_downloaded_blobs)
@@ -464,7 +464,7 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
   }
   if (!downloaded)
   {
-    char buf[512]; std::snprintf(buf, sizeof(buf), "ERROR: can't download <%s>, all attempts failed\n", task.message.c_str());
+    char buf[4096]; std::snprintf(buf, sizeof(buf), "ERROR: can't download <%s>, all attempts failed\n", task.message.c_str());
     cvs_outerr(buf, 0);
     return false;
   }
@@ -476,7 +476,7 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
   }
   if (!rename_file (temp_filename.c_str(), fullPath.c_str(), false))
   {
-    error (0, 0, "the new content of %s stays in %s", fullPath.c_str(), temp_filename.c_str());
+    error (0, 0, "%s was not replaced, but CVS/Entries has its new revision; the new content stays in %s", fullPath.c_str(), temp_filename.c_str());
     return false;
   }
   change_utime(fullPath.c_str(), task.timestamp);
