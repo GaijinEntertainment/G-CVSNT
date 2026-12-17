@@ -119,11 +119,11 @@ size. (Commit has one fallback that does put payload on the CVS connection — s
 ## Commit flow for a `-kB` file
 
 1. Client hashes the working file with BLAKE3 and **pushes the blob first** over the KV protocol
-   (`src/blob_kv_processor.cpp`; the HTTP processor is download-only, `canUpload() == false`). If
-   the store already has that hash, the client's `SIZE` probe reports it and the push is skipped
-   altogether (`src/blob_kv_processor.cpp:144-151`) — no payload bytes move. If the background
-   pre-upload has not finished by send time, the client falls back to `Blob-transfer` with the
-   payload on the CVS connection (`send_blob_file_direct`, `src/client.cpp:5775`).
+   (`src/blob_kv_processor.cpp`). If the store already has that hash, the client's `SIZE` probe
+   reports it and the push is skipped altogether (`src/blob_kv_processor.cpp:142-149`) — no
+   payload bytes move. If the background pre-upload has not finished by send time, the client
+   falls back to `Blob-transfer` with the payload on the CVS connection
+   (`send_blob_file_direct`, `src/client.cpp:5775`).
 2. Client sends `Blob-ref-transfer` with the reference in place of file content.
 3. Server checks in a new revision whose *text* is the 71-byte reference. The shrink from the
    79-byte server-side session marker down to the 71-byte reference happens in
