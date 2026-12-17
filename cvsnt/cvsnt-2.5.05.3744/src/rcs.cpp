@@ -32,6 +32,7 @@ extern int annotate_width;
 
 // Force locks to be write always, for rtag.
 int lock_for_write;
+bool rcs_parse_lazily = false;
 
 /* The RCS -k options */
 /* General form is [encoding][flags...] */
@@ -136,6 +137,7 @@ static int binary_delta(char **buf1, size_t buf1_len, char **buf2, size_t buf2_l
 static void RCS_putrtree (RCSNode *rcs, char *rev, FILE *fp, const char *basefilename);
 static void putrdelta(RCSVers *vers, FILE *fp, const char *basefilename, const char *rcsfilename);
 static void RCS_reparsercsfile (RCSNode *);
+static void finish_delta_tree (RCSNode *, char *, char *);
 static int keywords_proc(void *params, const trigger_interface *cb);
 static int prercsdiff_proc(void *params, const trigger_interface *cb);
 static int rcsdiff_proc(void *params, const trigger_interface *cb);
@@ -360,8 +362,7 @@ static RCSNode *RCS_parsercsfile_i (const char *rcsfile)
 void RCS_reparsercsfile (RCSNode *rdata)
 {
     char *rcsfiledatapath;
-    Node *q, *kv;
-    RCSVers *vnode;
+    Node *kv;
     int gotkey;
     char *cp;
     char *key, *value;
@@ -525,46 +526,77 @@ void RCS_reparsercsfile (RCSNode *rdata)
 	/* if we haven't grabbed it yet, we didn't want it */
     }
 
-    /* We got out of the loop, so we have the first part of the first
-       revision delta in KEY (the revision) and VALUE (the date key
-       and its value).  This is what getdelta expects to receive.  */
+    rdata->rcsbuf.pending_key = key;
+    rdata->rcsbuf.pending_value = value;
+    if (STREQ (key, RCSDESC))
+        finish_delta_tree (rdata, key, value);
+    else if (!rcs_parse_lazily || !rdata->rcsbuf.presized)
+        RCS_versions (rdata);
+}
 
-    while ((vnode = getdelta (&rdata->rcsbuf, rcsfiledatapath, &key, &value)) != NULL)
-    {
-		/* get the node */
-		q = getnode ();
-		q->type = RCSVERS;
-		q->delproc = rcsvers_delproc;
-		q->data = (char *) vnode;
-		q->key = vnode->version;
-
-		/* add the nodes to the list */
-		addnode (rdata->versions_, q);
-    }
-
-    /* Here KEY and VALUE are whatever caused getdelta to return NULL.  */
-
+static void finish_delta_tree (RCSNode *rcs, char *key, char *value)
+{
     if (STREQ (key, RCSDESC))
     {
-	if (rdata->desc_ != NULL)
+	if (rcs->desc_ != NULL)
 	{
 	    error (0, 0,
 		   "warning: duplicate key `%s' in RCS file `%s'",
-		   key, rcsfiledatapath);
-		if(rdata->free_desc)
-			xfree (rdata->desc_);
+		   key, rcs->path);
+		if(rcs->free_desc)
+			xfree (rcs->desc_);
 		else
-			rcsbuf_valfree(&rdata->rcsbuf,&rdata->desc_);
+			rcsbuf_valfree(&rcs->rcsbuf,&rcs->desc_);
 	}
-	rcsbuf_valcopy (&rdata->desc_, &rdata->rcsbuf, value, 1, (size_t *) NULL, false);
-	rdata->free_desc=false;
+	rcsbuf_valcopy (&rcs->desc_, &rcs->rcsbuf, value, 1, (size_t *) NULL, false);
+	rcs->free_desc=false;
     }
 
-    rdata->delta_pos_ = rcsbuf_ftell (&rdata->rcsbuf);
+    rcs->delta_pos_ = rcsbuf_ftell (&rcs->rcsbuf);
+    rcs->rcsbuf.pending_key = rcs->rcsbuf.pending_value = NULL;
+}
+
+static Node *parse_next_delta (RCSNode *rcs)
+{
+  if (rcs->rcsbuf.fp == NULL)
+    error (1, 0, "internal error: delta tree of %s read after close", fn_root (rcs->path));
+
+  char *key = rcs->rcsbuf.pending_key;
+  char *value = rcs->rcsbuf.pending_value;
+  RCSVers *vnode = getdelta (&rcs->rcsbuf, rcs->path, &key, &value);
+  Node *added = NULL;
+  if (vnode != NULL)
+  {
+    Node *q = getnode ();
+    q->type = RCSVERS;
+    q->delproc = rcsvers_delproc;
+    q->data = (char *) vnode;
+    q->key = vnode->version;
+    if (addnode (rcs->versions_, q) == 0)
+      added = q;
+  }
+
+  if (vnode != NULL && !STREQ (key, RCSDESC))
+  {
+    rcs->rcsbuf.pending_key = key;
+    rcs->rcsbuf.pending_value = value;
+  }
+  else
+    finish_delta_tree (rcs, key, value);
+  return added;
+}
+
+static RCSVers *first_version (RCSNode *rcs)
+{
+  if (list_isempty (rcs->versions_) && rcs->rcsbuf.pending_key != NULL)
+    parse_next_delta (rcs);
+  Node *n = rcs->versions_->list->next;
+  return n->type == RCSVERS ? (RCSVers *) n->data : NULL;
 }
 
 void RCS_setdesc (RCSNode *rcs, const char *desc)
 {
+	RCS_versions (rcs);
 	if (rcs->free_desc)
 		xfree (rcs->desc_);
 	else
@@ -575,16 +607,26 @@ void RCS_setdesc (RCSNode *rcs, const char *desc)
 
 Node *RCS_findversion (RCSNode *rcs, const char *rev)
 {
-  return findnode (rcs->versions_, rev);
+  Node *p = findnode (rcs->versions_, rev);
+  while (p == NULL && rcs->rcsbuf.pending_key != NULL)
+  {
+    Node *n = parse_next_delta (rcs);
+    if (n != NULL && strcmp (n->key, rev) == 0)
+      p = n;
+  }
+  return p;
 }
 
 List *RCS_versions (RCSNode *rcs)
 {
+  while (rcs->rcsbuf.pending_key != NULL)
+    parse_next_delta (rcs);
   return rcs->versions_;
 }
 
 const char *RCS_getdesc (RCSNode *rcs)
 {
+  RCS_versions (rcs);
   return rcs->desc_;
 }
 
@@ -806,6 +848,7 @@ void freercsnode (RCSNode **rnodep)
  */
 static void free_rcsnode_contents (RCSNode *rnode)
 {
+    rnode->rcsbuf.pending_key = rnode->rcsbuf.pending_value = NULL;
     dellist (&rnode->versions_);
     if (rnode->symbols != (List *) NULL)
 		dellist (&rnode->symbols);
@@ -927,6 +970,8 @@ static int rcsbuf_open(struct rcsbuffer *rcsbuf, const char *filename)
     rcsbuf->vlen = 0;
     rcsbuf->at_string = 0;
     rcsbuf->embedded_at = 0;
+    rcsbuf->pending_key = rcsbuf->pending_value = NULL;
+    rcsbuf->presized = false;
 
 	if(!orig_lockId)
 	{
@@ -987,11 +1032,13 @@ bound on the up-front allocation, not a cliff back to the
 		if (fstat (fileno (rcsbuf->fp), &sb) == 0 && sb.st_size > 0)
 		{
 			const size_t cap = 8*1024*1024;
-			size_t pre = (size_t) sb.st_size < cap ? (size_t) sb.st_size : cap;
+			size_t pre = sb.st_size < (off_t) cap ? (size_t) sb.st_size : cap;
 			expand_string (&rcsbuf->buffer, &rcsbuf->buffer_size,
 				       pre + RCSBUF_BUFSIZE + 1);
 			rcsbuf->ptr = rcsbuf->buffer;
 			rcsbuf->ptrend = rcsbuf->buffer;
+			if (sb.st_size <= (off_t) cap)
+				rcsbuf->presized = true;
 		}
 	}
 
@@ -1402,6 +1449,9 @@ static int rcsbuf_getrevnum (struct rcsbuffer *rcsbuf, char **revp)
     char *ptr, *ptrend, *revstart;
     char c;
 
+    if (rcsbuf->pending_key != NULL)
+        error (1, 0, "internal error: %s: deltatext read before the delta tree", rcsbuf->filename);
+
     ptr = rcsbuf->ptr;
     ptrend = rcsbuf->ptrend;
 
@@ -1488,6 +1538,8 @@ static char *rcsbuf_fill (struct rcsbuffer *rcsbuf, char *ptr, char **ptr1, char
 
 			oldbuf=rcsbuf->buffer;
 
+			if (rcsbuf->presized && rcsbuf->pending_key != NULL)
+				error (1, 0, "%s changed while it was read", rcsbuf->filename);
 			expand_string (&rcsbuf->buffer, &rcsbuf->buffer_size,
 					rcsbuf->buffer_size + RCSBUF_BUFSIZE);
 
@@ -2091,11 +2143,10 @@ char *RCS_tag2rev (RCSNode *rcs, const char *tag)
 
 static char *single_revision (RCSNode *rcs)
 {
-    Node *n = rcs->versions_->list->next;
-    if (n->type != RCSVERS || n->data == NULL)
+    RCSVers *vers = first_version (rcs);
+    if (vers == NULL)
         return NULL;
 
-    RCSVers *vers = (RCSVers *) n->data;
     kflag kf;
     RCS_get_kflags (vers->kopt, false, kf);
     if (kf.flags & KFLAG_SINGLE)
@@ -6556,6 +6607,7 @@ static int putrcsfield_proc (Node *node, void *vfp)
 /* Seek within an rcs file */
 static void rcsbuf_setpos_to_delta_base(RCSNode *rcs)
 {
+	RCS_versions (rcs);
 	rcs->rcsbuf.ptr=rcs->rcsbuf.buffer+rcs->delta_pos_;
 	CVS_FSEEK(rcs->rcsbuf.fp,rcs->delta_pos_,0);
 	/* Refill one chunk, not the whole remaining capacity: the pre-sized
@@ -6577,6 +6629,7 @@ static void rcsbuf_setpos_to_delta_base(RCSNode *rcs)
 
 static void rcsbuf_reuse_delta_buffer(RCSNode *rcs)
 {
+	RCS_versions (rcs);
 	rcs->rcsbuf.base_pos+=rcs->rcsbuf.ptr-(rcs->rcsbuf.buffer+rcs->delta_pos_);
 	if(rcs->rcsbuf.ptrend>rcs->rcsbuf.ptr)
 		memmove(rcs->rcsbuf.buffer+rcs->delta_pos_,rcs->rcsbuf.ptr,rcs->rcsbuf.ptrend-rcs->rcsbuf.ptr);
@@ -7194,6 +7247,8 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
 
     if (noexec)
 		return;
+
+    RCS_versions (rcs);
 
 	/* Make sure we're operating on an actual file and not a symlink.  */
     resolve_symlink (&(rcs->path));

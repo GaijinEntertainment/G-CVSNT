@@ -460,6 +460,7 @@ int update (int argc, char **argv)
 	    {
 			if (failed_patches_count > 0)
 				free_names (&failed_patches_count, failed_patches);
+			rcs_parse_lazily = false;
 			return status;
 	    }
 
@@ -468,6 +469,7 @@ int update (int argc, char **argv)
 
 //	cleanup_and_close_server();
 
+	rcs_parse_lazily = false;
 	return 0;
     }
 
@@ -556,9 +558,11 @@ int update (int argc, char **argv)
     }
 
     /* call the command line interface */
+    rcs_parse_lazily = tag == NULL && date == NULL && !aflag && join_rev1 == NULL;
     err = do_update (argc, argv, options, tag, date, force_tag_match,
 		     local, update_build_dirs, aflag, update_prune_dirs,
 		     pipeout, which, join_rev1, join_rev2, (char *) NULL, (char*) NULL);
+    rcs_parse_lazily = false;
 
     /* free the space Make_Date allocated if necessary */
     if (date != NULL)
@@ -681,7 +685,12 @@ static int update_fileproc (void *callerdat, struct file_info *finfo)
     status = Classify_File (finfo, tag, date, options, force_tag_match,
 			    aflag, &vers, pipeout, 0, 0);
 
-    if (excl_name_here (finfo->file))
+    int excluded = excl_name_here (finfo->file);
+    if (vers->srcfile != NULL
+      && (status != T_UPTODATE || excluded))
+      RCS_versions (vers->srcfile);
+
+    if (excluded)
     {
         excl_remove_file (finfo, vers);
         freevers_ts (&vers);

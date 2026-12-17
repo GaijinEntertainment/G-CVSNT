@@ -79,6 +79,10 @@ struct rcsbuffer
 
 	/* Buffer base.. not that 0->RCSNode->delta_pos_ is always static */
 	size_t base_pos;
+
+	char *pending_key;
+	char *pending_value;
+	bool presized;
 };
 
 /* All the "char *" fields in RCSNode, Deltatext, and RCSVers are
@@ -251,6 +255,7 @@ enum rcs_delta_op {RCS_ANNOTATE, RCS_FETCH};
 /*
  * exported interfaces
  */
+extern bool rcs_parse_lazily;
 RCSNode *RCS_parse (const char *file, const char *repos);
 RCSNode *RCS_parsercsfile (char *rcsfile);
 void RCS_fully_parse (RCSNode *);
