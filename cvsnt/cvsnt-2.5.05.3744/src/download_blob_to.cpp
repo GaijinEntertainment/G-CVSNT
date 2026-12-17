@@ -11,10 +11,16 @@
 #include "blob_network_processor.h"
 #include "../ca_blobs_fs/streaming_blobs.h"
 
+#include <errno.h>
 #include "error.h"
 extern int change_mode(const char *filename, const char *mode_string, int respect_umask);
 extern void change_utime(const char* filename, time_t timestamp);
 extern int unlink_file(const char* filename);
+#ifdef _WIN32
+extern int rename_in_use;
+#else
+static const int rename_in_use = 0;
+#endif
 
 struct BlobTask
 {
@@ -92,10 +98,10 @@ struct BackgroundProcessor:public UrlProvider
         processors->doneDownloads.fetch_add(1);
     }
   }
-  void emplace(BlobTask &&task)
+  bool emplace(BlobTask &&task)
   {
     if (!is_inited())
-      return;
+      return true;
     if (threads.empty())
     {
       if (!process_blob_task(download_clients[0].get(), upload_clients[0].get(), task))
@@ -115,8 +121,12 @@ struct BackgroundProcessor:public UrlProvider
       // so we use simplest solution - we simply kill old binary file. It can also be renamed, but better to not bother
       if (task.type == BlobTask::Type::Download)
       {
-        unlink_file(task.filename.c_str());
         ++queuedDownloads;
+        if (unlink_file(task.filename.c_str()) != 0 && errno != ENOENT && rename_in_use == 0)
+        {
+          error(0, errno, "cannot replace %s; it keeps its old revision", task.message.c_str());
+          return false;
+        }
       }
       else
       {
@@ -125,6 +135,7 @@ struct BackgroundProcessor:public UrlProvider
       }
       queue.emplace(std::move(task));
     }
+    return true;
   }
   concurrent_queue<BlobTask> queue;
   std::vector<std::unique_ptr<BlobNetworkProcessor>> download_clients;//soa
@@ -353,7 +364,7 @@ bool cur_dir_being_downloaded_to()
   return ret;
 }
 
-void add_download_queue(const char *message, const char *filename, const char *encoded_hash, const char *file_mode, time_t timestamp, bool no_write)
+bool add_download_queue(const char *message, const char *filename, const char *encoded_hash, const char *file_mode, time_t timestamp, bool no_write)
 {
   if (!processor)
   {
@@ -362,8 +373,9 @@ void add_download_queue(const char *message, const char *filename, const char *e
   }
   char *cdir = xgetwd();
   download_dirs.emplace(cdir);
-  processor->emplace(BlobTask{message, cdir, filename, encoded_hash, file_mode, timestamp, false, no_write, BlobTask::Type::Download});
+  const bool queued = processor->emplace(BlobTask{message, cdir, filename, encoded_hash, file_mode, timestamp, false, no_write, BlobTask::Type::Download});
   blob_free(cdir);
+  return queued;
 }
 
 bool blob_workers_running ()

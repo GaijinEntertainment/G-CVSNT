@@ -1318,14 +1318,7 @@ def t_blob_upload_fallback(r):
                 check_eq(f.read(), data, name + " content after local checkout")
 
 
-_BUSY_FILE_NAME = "an update that cannot remove a busy -kB file keeps its old revision in CVS/Entries"
-if sys.platform == "win32":
-    _busy_file_mark = xfail(_BUSY_FILE_NAME, "the client writes the new revision to CVS/Entries when it cannot remove the file")
-else:
-    _busy_file_mark = test(_BUSY_FILE_NAME)
-
-
-@_busy_file_mark
+@test("an update that cannot remove a busy -kB file keeps its old revision in CVS/Entries")
 def t_blob_update_busy_file(r):
     if sys.platform != "win32":
         print("          (skipped: an open file can be removed on this system)")
