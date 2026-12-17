@@ -820,7 +820,7 @@ def t_large_text(r):
 _ADMIN_DESC = "a second admin -t replaces the description"
 
 
-@xfail(_ADMIN_DESC, "admin -t frees a description that points into the parse buffer")
+@test(_ADMIN_DESC)
 def t_admin_desc(r):
     r.import_tree("m", {"a.txt": "one\n"})
     wc = r.checkout("m")

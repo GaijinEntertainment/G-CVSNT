@@ -254,6 +254,7 @@ enum rcs_delta_op {RCS_ANNOTATE, RCS_FETCH};
 RCSNode *RCS_parse (const char *file, const char *repos);
 RCSNode *RCS_parsercsfile (char *rcsfile);
 void RCS_fully_parse (RCSNode *);
+void RCS_setdesc (RCSNode *rcs, const char *desc);
 extern int RCS_setattic (RCSNode *rcs);
 
 enum

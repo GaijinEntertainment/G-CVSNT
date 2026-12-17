@@ -563,6 +563,16 @@ void RCS_reparsercsfile (RCSNode *rdata)
     rdata->delta_pos = rcsbuf_ftell (&rdata->rcsbuf);
 }
 
+void RCS_setdesc (RCSNode *rcs, const char *desc)
+{
+	if (rcs->free_desc)
+		xfree (rcs->desc);
+	else
+		rcsbuf_valfree (&rcs->rcsbuf, &rcs->desc);
+	rcs->desc = xstrdup (desc);
+	rcs->free_desc = true;
+}
+
 /*
  * Fully parse the RCS file.  Store all keyword/value pairs, fetch the
  * log messages for each revision, and fetch add and delete counts for
