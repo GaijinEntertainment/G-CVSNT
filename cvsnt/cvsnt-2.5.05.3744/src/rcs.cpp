@@ -7187,6 +7187,21 @@ static char *rcs_lockfilename (const char *rcsfile)
     return lockfile;
 }
 
+static void rcs_check_open_file_at_path (RCSNode *rcs)
+{
+#ifndef _WIN32
+	struct stat open_sb, path_sb;
+	if (rcs->rcsbuf.fp == NULL)
+	  return;
+	if (fstat (fileno (rcs->rcsbuf.fp), &open_sb) != 0)
+	  error (1, errno, "cannot fstat %s", fn_root (rcs->path));
+	if (CVS_STAT (rcs->path, &path_sb) != 0)
+	  error (1, errno, "cannot stat %s", fn_root (rcs->path));
+	if (open_sb.st_dev != path_sb.st_dev || open_sb.st_ino != path_sb.st_ino)
+	  error (1, 0, "%s changed after this command read it; run the command again", fn_root (rcs->path));
+#endif
+}
+
 /* Rewrite an RCS file.  The basic idea here is that the caller should
    first call RCS_reparsercsfile, then munge the data structures as
    desired (via RCS_delete_revs, RCS_settag, &c), then call RCS_rewrite.
@@ -7217,6 +7232,7 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
 		&& rcs->rcsbuf.filename && !strcmp (rcs->path, rcs->rcsbuf.filename);
 	size_t *const temp_lock = has_write_lock ? NULL : &lockId_temp;
     fout = rcs_internal_lockfile (rcs->path, temp_lock);
+	rcs_check_open_file_at_path (rcs);
 
 	/* The admin and delta-tree writers below emit thousands of small
 	   stdio calls per file; a large stream buffer keeps that from

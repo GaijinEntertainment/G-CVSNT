@@ -23,7 +23,10 @@ void error(int a, int b, const char *cmd, ...)
   va_end(va);
   fprintf(stderr, "error %d, <%s>\n", b, line);
   if (a)
+  {
+    rcs_cleanup(0);
     exit(1);
+  }
 }
 
 char *Make_Date (char *rawdate)

@@ -526,6 +526,7 @@ static void RCS_convert_to_new_binary(RCSNode *rcs)
 
   size_t lockId_temp;
   FILE *fout = rcs_internal_lockfile(rcs->path, &lockId_temp);
+  rcs_check_open_file_at_path (rcs);
 
   RCS_putadmin (rcs, fout);
   RCS_putdtree (rcs, rcs->head, fout);

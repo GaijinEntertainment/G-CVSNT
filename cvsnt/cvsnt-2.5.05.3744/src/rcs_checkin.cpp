@@ -946,6 +946,7 @@ int RCS_checkin (RCSNode *rcs, const char *workfile, const char *message, const 
         }
 
 		fout = rcs_internal_lockfile (rcs->path, &lockId_temp);
+		rcs_check_open_file_at_path (rcs);
 		RCS_putadmin (rcs, fout);
 		RCS_putdtree (rcs, rcs->head, fout);
 		RCS_putdesc (rcs, fout);
