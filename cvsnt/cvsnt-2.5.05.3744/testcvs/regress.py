@@ -357,6 +357,116 @@ def t_tag_branch(r):
               "BR1 is not a magic branch revision: %r" % m.group(1))
 
 
+@test("a new tag is written first in the symbol list, byte for byte, and later commands see it")
+def t_tag_raw_symbols(r):
+    r.import_tree("m", {"a.txt": "one\n", "b.txt": "two\n"})
+    wc = r.checkout("m")
+    files = {"a.txt": "one\nsecond\n", "b.txt": "two\nsecond\n"}
+    for name, content in files.items():
+        write(os.path.join(wc, name), content)
+    r.cvs(["commit", "-m", "second"], cwd=wc)
+    r.cvs(["tag", "T1"], cwd=wc)
+    r.cvs(["tag", "T2"], cwd=wc)
+
+    def archive(name):
+        with open(os.path.join(r.repo, "m", name + ",v"), "rb") as f:
+            return f.read()
+
+    def check_insert(args, symbol, names, cwd=None):
+        before = {name: archive(name) for name in names}
+        r.cvs(["-f"] + args, cwd=cwd)
+        for name, data in before.items():
+            pos = data.index(b"\nsymbols") + len(b"\nsymbols")
+            expected = data[:pos] + b"\n\t" + symbol + data[pos:]
+            check_eq(archive(name), expected, name + ",v after " + " ".join(args))
+
+    check_insert(["tag", "NEW"], b"NEW:1.2", files, cwd=wc)
+    check_insert(["rtag", "NEW2", "m"], b"NEW2:1.2", files)
+
+    before = {name: archive(name) for name in files}
+    r.cvs(["-f", "tag", "NEW"], cwd=wc)
+    for name in files:
+        check_eq(archive(name), before[name], name + ",v after repeated tag NEW")
+
+    files["a.txt"] += "third\n"
+    write(os.path.join(wc, "a.txt"), files["a.txt"])
+    r.cvs(["commit", "-m", "third", "a.txt"], cwd=wc)
+    old = archive("a.txt")
+    _, out = r.cvs(["-f", "tag", "NEW", "a.txt"], cwd=wc)
+    check("NEW already exists on version 1.2 : NOT MOVING tag to version 1.3" in out,
+          "missing warning for tag NEW without -F:\n" + out)
+    check_eq(archive("a.txt"), old, "a.txt,v after tag NEW without -F")
+    r.cvs(["-f", "tag", "-F", "NEW", "a.txt"], cwd=wc)
+    data = archive("a.txt")
+    pos = data.index(b"\nsymbols") + len(b"\nsymbols")
+    symbols = data[pos:data.index(b";", pos)].split()
+    expected = [b"NEW:1.3", b"NEW2:1.2", b"T1:1.2", b"T2:1.2",
+                b"VENDOR:1.1.1", b"REL0:1.1.1.1"]
+    check_eq(sorted(symbols), sorted(expected), "a.txt,v symbols after tag -F NEW")
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=wc)
+    check(re.search(r"^\tNEW:\s*1\.3$", out, re.M) is not None,
+          "NEW did not move to 1.3:\n" + out)
+
+    r.cvs(["-f", "checkout", "-r", "REL0", "-d", "fresh", "m"])
+    fresh = os.path.join(r.wc, "fresh")
+    write(os.path.join(wc, "b.txt"), files["b.txt"] + "third\n")
+    r.cvs(["commit", "-m", "third", "b.txt"], cwd=wc)
+    data = archive("b.txt")
+    check(data.startswith(b"head\t1.3;"), "b.txt,v head is not 1.3")
+    pos = data.index(b"\nsymbols") + len(b"\nsymbols")
+    symbols = data[pos:data.index(b";", pos)]
+    check(b"\n\tNEW:1.2\n" in symbols + b"\n", "b.txt,v NEW does not point to 1.2")
+    r.cvs(["-f", "update", "-r", "NEW"], cwd=fresh)
+    for name, content in files.items():
+        check_eq(read(os.path.join(fresh, name)), content, name + " at NEW")
+
+    check_insert(["tag", "NEW3X", "a.txt"], b"NEW3X:1.3", ["a.txt"], cwd=wc)
+    check_insert(["tag", "XNEW3", "a.txt"], b"XNEW3:1.3", ["a.txt"], cwd=wc)
+    check_insert(["tag", "NEW3", "a.txt"], b"NEW3:1.3", ["a.txt"], cwd=wc)
+
+
+@test("tag -b of a new name takes the next free branch number and writes it first, byte for byte")
+def t_tag_branch_raw_symbols(r):
+    r.import_tree("m", {"a.txt": "one\n"})
+    wc = r.checkout("m")
+    write(os.path.join(wc, "a.txt"), "one\ntwo\n")
+    r.cvs(["-f", "commit", "-m", "second"], cwd=wc)
+    r.cvs(["-f", "tag", "-b", "B1"], cwd=wc)
+    r.cvs(["-f", "tag", "-b", "B2"], cwd=wc)
+    r.cvs(["-f", "update", "-r", "B2"], cwd=wc)
+    write(os.path.join(wc, "a.txt"), "one\ntwo\nb2\n")
+    r.cvs(["-f", "commit", "-m", "on b2"], cwd=wc)
+    r.cvs(["-f", "update", "-A"], cwd=wc)
+    r.cvs(["-f", "tag", "-d", "-B", "B2"], cwd=wc)
+
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=wc)
+    check(re.search(r"^\tB1:\s*1\.2\.0\.2$", out, re.M) is not None, "missing B1 at 1.2.0.2:\n" + out)
+    check("\tB2:" not in out, "B2 still present after deletion:\n" + out)
+    check("revision 1.2.4.1" in out.splitlines(), "log lacks revision 1.2.4.1:\n" + out)
+
+    def archive():
+        with open(os.path.join(r.repo, "m", "a.txt,v"), "rb") as f:
+            return f.read()
+
+    def check_insert(tag, symbol):
+        data = archive()
+        r.cvs(["-f", "tag", "-b", tag], cwd=wc)
+        pos = data.index(b"\nsymbols") + len(b"\nsymbols")
+        expected = data[:pos] + b"\n\t" + symbol + data[pos:]
+        check_eq(archive(), expected, "a.txt,v after tag -b " + tag)
+
+    check_insert("NEWB", b"NEWB:1.2.0.6")
+    check_insert("NEWB2", b"NEWB2:1.2.0.8")
+
+    r.cvs(["-f", "checkout", "-d", "fresh", "m"])
+    fresh = os.path.join(r.wc, "fresh")
+    r.cvs(["-f", "update", "-r", "NEWB"], cwd=fresh)
+    write(os.path.join(fresh, "a.txt"), "one\ntwo\nnewb\n")
+    r.cvs(["-f", "commit", "-m", "on newb"], cwd=fresh)
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=fresh)
+    check("revision 1.2.6.1" in out.splitlines(), "log lacks revision 1.2.6.1:\n" + out)
+
+
 @test("update -r makes the tag sticky, update -A clears it")
 def t_sticky(r):
     r.import_tree("m", {"a.txt": "one\n"})
@@ -794,6 +904,32 @@ def t_tag_move_delete(r):
     check_eq(read(os.path.join(wc, "a.txt")), "one\ntwo\n", "content on branch BR2")
     r.cvs(["update", "-A"], cwd=wc)
     check_eq(read(os.path.join(wc, "a.txt")), "one\ntwo\nthree\n", "content back on head")
+
+
+@test("a plain tag parses each ,v file two times, not three")
+def t_tag_parse_count(r):
+    r.import_tree("m", {"a.txt": "one" + chr(10)})
+    wc = r.checkout("m")
+
+    def opens(args):
+        _, out = r.cvs(["-t", "-t", "-t"] + args, cwd=wc)
+        return sum(1 for l in out.split(chr(10)) if "rcsbuf_open(" in l and "/m/a.txt,v)" in l)
+
+    def tag_rev(name):
+        _, out = r.cvs(["log", "a.txt"], cwd=wc)
+        m = re.search(r"^\t%s: (\S+)" % name, out, re.M)
+        return m.group(1) if m else None
+
+    check_eq(opens(["tag", "T1"]), 2, "opens of a.txt,v in cvs tag T1")
+    check_eq(opens(["tag", "-b", "B1"]), 2, "opens of a.txt,v in cvs tag -b B1")
+    write(os.path.join(wc, "a.txt"), "one" + chr(10) + "two" + chr(10))
+    r.cvs(["commit", "-m", "second"], cwd=wc)
+    check_eq(tag_rev("T1"), "1.1.1.1", "revision of T1 before the move")
+    check_eq(opens(["tag", "-F", "T1"]), 2, "opens of a.txt,v in cvs tag -F T1")
+    check_eq(tag_rev("T1"), "1.2", "revision of T1 after the move")
+    check_eq(opens(["tag", "-d", "T1"]), 2, "opens of a.txt,v in cvs tag -d T1")
+    check_eq(tag_rev("T1"), None, "revision of T1 after tag -d")
+    check_eq(tag_rev("B1"), "1.1.1.1.0.2", "revision of B1 after the tag commands")
 
 
 @test("text file bigger than the RCS parse buffer round trips")

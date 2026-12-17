@@ -895,6 +895,20 @@ static int rtag_delete (struct file_info *finfo, RCSNode *rcsfile)
 }
 
 
+static void rewrite_and_free_vers (struct file_info *finfo, Vers_TS **vers)
+{
+    if ((*vers)->srcfile == finfo->rcs)
+    {
+	freevers_ts (vers);
+	RCS_rewrite_final (finfo->rcs, NULL, NULL, 0);
+    }
+    else
+    {
+	RCS_rewrite ((*vers)->srcfile, NULL, NULL, 0);
+	freevers_ts (vers);
+    }
+}
+
 /*
  * Called to tag a particular file (the currently checked out version is
  * tagged with the specified tag - or the specified tag is deleted).
@@ -1020,7 +1034,7 @@ static int tag_fileproc (void *callerdat, struct file_info *finfo)
 	TRACE(3,"tag_fileproc(1) rewrite rcsfile=\"%s\" symtag=\"%s\"",
 					PATCH_NULL(vers->srcfile->path),
 					PATCH_NULL(symtag) );
-	RCS_rewrite (vers->srcfile, NULL, NULL, 0);
+	rewrite_and_free_vers (finfo, &vers);
 	access_log_file ("write", "untag", finfo->update_dir, finfo->repository, finfo->file, NULL, symtag, NULL, 0);
 
 	/* warm fuzzies */
@@ -1177,7 +1191,7 @@ static int tag_fileproc (void *callerdat, struct file_info *finfo)
 					PATCH_NULL(symtag),
 					PATCH_NULL(rev),
 					PATCH_NULL(current_date) );
-    RCS_rewrite (vers->srcfile, NULL, NULL, 0);
+    rewrite_and_free_vers (finfo, &vers);
 		access_log_file ("write", al_kind, finfo->update_dir, finfo->repository,
 				 finfo->file, al_rev.c_str (), symtag, NULL, 0);
 	}

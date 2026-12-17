@@ -349,6 +349,17 @@ static RCSNode *RCS_parsercsfile_i (const char *rcsfile)
 }
 
 
+static void release_symbols_data (RCSNode *rcs)
+{
+	if (rcs->free_symbols_data)
+	{
+		xfree (rcs->symbols_data);
+		rcs->free_symbols_data = false;
+	}
+	else
+		rcsbuf_valfree(&rcs->rcsbuf,&rcs->symbols_data);
+}
+
 /* Do the real work of parsing an RCS file.
 
    On error, die with a fatal error; if it returns at all it was successful.
@@ -470,6 +481,8 @@ void RCS_reparsercsfile (RCSNode *rdata)
 
 	if (STREQ (RCSSYMBOLS, key))
 	{
+	    if (rdata->symbols_data != NULL)
+		release_symbols_data (rdata);
 	    if (value != NULL)
 		 rcsbuf_valcopy (&rdata->symbols_data, &rdata->rcsbuf, value, 0, (size_t *) NULL, false);
 	    continue;
@@ -791,7 +804,7 @@ static void free_rcsnode_contents (RCSNode *rnode)
     dellist (&rnode->versions);
     if (rnode->symbols != (List *) NULL)
 		dellist (&rnode->symbols);
-	rcsbuf_valfree(&rnode->rcsbuf,&rnode->symbols_data);
+	release_symbols_data (rnode);
 	rcsbuf_valfree(&rnode->rcsbuf,&rnode->properties_data);
 	rcsbuf_valfree(&rnode->rcsbuf,&rnode->expand);
 	if(rnode->free_head)
@@ -1741,9 +1754,10 @@ static void rcsbuf_get_buffered (struct rcsbuffer *rcsbuf, char **datap, size_t 
 /*
  * process the symbols list of the rcs file
  */
-static void do_symbols ( List *list, char *val)
+static int parse_symbols (char *val, int (*proc) (Node *, void *), void *closure)
 {
-    Node *p;
+    Node symbol = {};
+    int err = 0;
     char *cp = val, *cp2;
     char *tag, *rev,*eol;
 	int in_string;
@@ -1795,12 +1809,37 @@ static void do_symbols ( List *list, char *val)
 	if (*cp != '\0')
 		*cp++ = '\0';
 
-	/* make a new node and add it to the list */
-	p = getnode ();
-	p->key = xstrdup (tag);
-	p->data = xstrdup (rev);
-	(void) addnode (list, p);
+	symbol.key = tag;
+	symbol.data = rev;
+	err += proc (&symbol, closure);
     }
+    return err;
+}
+
+static int add_symbol_proc (Node *symbol, void *closure)
+{
+    Node *p = getnode ();
+    p->key = xstrdup (symbol->key);
+    p->data = xstrdup (symbol->data);
+    (void) addnode ((List *) closure, p);
+    return 0;
+}
+
+static void do_symbols ( List *list, char *val)
+{
+    (void) parse_symbols (val, add_symbol_proc, list);
+}
+
+static int walk_symbols (RCSNode *rcs, int (*proc) (Node *, void *), void *closure)
+{
+    if (rcs->symbols == NULL && rcs->symbols_data != NULL)
+    {
+	char *data = xstrdup (rcs->symbols_data);
+	int err = parse_symbols (data, proc, closure);
+	xfree (data);
+	return err;
+    }
+    return walklist (RCS_symbols (rcs), proc, closure);
 }
 
 /*
@@ -2311,7 +2350,7 @@ char *RCS_magicrev (RCSNode *rcs, const char *rev)
 	(void) sprintf (xrev, "%s.%d.%d", rev, RCS_MAGIC_BRANCH, rev_num);
 
 	/* walk the symbols list to see if a magic one already exists */
-	if (walklist (RCS_symbols(rcs), checkmagic_proc, NULL) != 0)
+	if (walk_symbols (rcs, checkmagic_proc, NULL) != 0)
 	    continue;
 
 	/* we found a free magic branch.  Claim it as ours */
@@ -3228,8 +3267,7 @@ List *RCS_symbols(RCSNode *rcs)
     if (rcs->symbols_data) {
 	rcs->symbols = getlist ();
 	do_symbols (rcs->symbols, rcs->symbols_data);
-	rcsbuf_valfree(&rcs->rcsbuf,&rcs->symbols_data);
-	rcs->symbols_data = NULL;
+	release_symbols_data (rcs);
     }
 
     return rcs->symbols;
@@ -3248,6 +3286,21 @@ List *RCS_properties(RCSNode *rcs)
     }
 
     return rcs->properties;
+}
+
+static bool raw_symbols_may_have (const char *data, const char *tag)
+{
+    size_t len = strlen (tag);
+
+    for (const char *cp = strchr (data, ':'); cp; cp = strchr (cp + 1, ':'))
+    {
+	if ((size_t) (cp - data) < len)
+	    continue;
+	const char *start = cp - len;
+	if ((start == data || whitespace (start[-1])) && fnncmp (start, tag, len) == 0)
+	    return true;
+    }
+    return false;
 }
 
 /*
@@ -3313,6 +3366,15 @@ static char *translate_symtag (RCSNode *rcs, const char *tag)
 				}
 			oldvers = vers;
 		}
+		return NULL;
+	}
+
+	const unsigned char raw_symbol_miss_limit = 8;
+	if (rcs->symbols == NULL && rcs->symbols_data != NULL
+		&& rcs->raw_symbol_misses < raw_symbol_miss_limit
+		&& !raw_symbols_may_have (rcs->symbols_data, tag))
+	{
+		rcs->raw_symbol_misses++;
 		return NULL;
 	}
 
@@ -4860,6 +4922,18 @@ RCS_settag (RCSNode *rcs, const char *tag, const char *rev, const char *date)
     /* At this point rcs->symbol_data may not have been parsed.
        Calling RCS_symbols will force it to be parsed into a list
        which we can easily manipulate.  */
+    if (rcs->symbols == NULL && rcs->symbols_data != NULL && rev != NULL
+	&& !rcs->free_symbols_data && !raw_symbols_may_have (rcs->symbols_data, tag))
+    {
+	size_t oldlen = strlen (rcs->symbols_data);
+	char *data = (char*)xmalloc (strlen (tag) + strlen (rev) + oldlen + 4);
+	sprintf (data, "%s:%s%s%s", tag, rev, oldlen ? "\n\t" : "", rcs->symbols_data);
+	release_symbols_data (rcs);
+	rcs->symbols_data = data;
+	rcs->free_symbols_data = true;
+	return 0;
+    }
+
     symbols = RCS_symbols (rcs);
     if (symbols == NULL)
     {
@@ -7400,22 +7474,9 @@ struct findnextmagicrev_info
     const char *target_rev;
     int target_rev_dots;
     int target_rev_len;
-    List *rev_list;
+    int max_term;
+    int found;
 };
-
-/* sort a list assuming that the data members are integers */
-static int findnextmagicrev_sortfunc(const Node *p, const Node *q)
-{
-    /* We want the highest value sorted first, to make it easy to find */
-    return (q->data - p->data);
-}
-
-/* free a list node where the data member is an integer */
-static void findnextmagicrev_delproc (Node *p)
-{
-    /* Do nothing, it's not a pointer */
-    p->data = 0;
-}
 
 /*
  * Go through the symbolic tag list, find the next unused magic
@@ -7436,23 +7497,15 @@ static int findnextmagicrev (RCSNode *rcs, const char *rev, int defaultrv)
     info.target_rev = rev;
     info.target_rev_dots = numdots (rev) + 2;
     info.target_rev_len = strlen (rev);
-    info.rev_list = getlist ();
+    info.max_term = 0;
+    info.found = 0;
   
     /* walk the symbols list to find the highest revision. */
-    (void) walklist (RCS_symbols (rcs), findnextmagicrev_proc, &info);
+    (void) walk_symbols (rcs, findnextmagicrev_proc, &info);
 
-    if (! list_isempty (info.rev_list))
+    if (info.found)
     {
-	int i = 0;
-
-	/* sort the list that came back */
-	sortlist(info.rev_list, findnextmagicrev_sortfunc);
-
-	/* Get the highest numeric value */
-	// Cast pointer to in to int is an error in gcc
-	// This is probably masking another bug - the data values are pointers
-	// to allocated memory, not integer values
-	rv = (int)(unsigned long)(void*)info.rev_list->list->next->data;  
+	rv = info.max_term;
 
 	/* adjust to next even number if we found something */
 	if (rv != defaultrv)
@@ -7464,13 +7517,12 @@ static int findnextmagicrev (RCSNode *rcs, const char *rev, int defaultrv)
 	}
     }
 
-    dellist (&(info.rev_list));
     return rv;
 }
 
 /*
  * walklist proc to find all "interesting" revs,
- * and put them in a list for the caller to look through.
+ * and keep the highest term for the caller.
  * Interesting is defined as having numdots+2 and same initial
  * substring (up to the dot of numdots+1), or the second to last
  * term indicates this is a magic branch.
@@ -7565,14 +7617,9 @@ static int findnextmagicrev_proc (Node *p, void *closure)
 		}
 		if (term_to_add != 0)
 		{
-		    Node *n = getnode ();
-		    n->type = VARIABLE;
-		    n->key = 0;
-		    n->data = (char*)term_to_add;
-		    n->delproc = findnextmagicrev_delproc;
-
-		    /* dupe insert won't fail because we aren't using a hash */
-		    addnode (pinfo->rev_list, n); 
+		    if (!pinfo->found || term_to_add > pinfo->max_term)
+			pinfo->max_term = term_to_add;
+		    pinfo->found = 1;
 		}
 	    }
 	}
