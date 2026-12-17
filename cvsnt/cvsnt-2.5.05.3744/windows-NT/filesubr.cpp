@@ -840,6 +840,17 @@ void rename_file (const char *from, const char *to)
   rename_file(from, to, true);
 }
 
+bool open_file_survives_rename (FILE *fp)
+{
+  static bool traced = false;
+  if (!traced)
+  {
+    TRACE(3,"open files survive a rename on this file system: %s", "no");
+    traced = true;
+  }
+  return false;
+}
+
 /*
  * unlink a file, if possible.
  */

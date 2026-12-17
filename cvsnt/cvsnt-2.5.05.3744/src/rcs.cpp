@@ -32,6 +32,8 @@ extern int annotate_width;
 
 // Force locks to be write always, for rtag.
 int lock_for_write;
+int force_read_locks;
+int read_without_lock;
 
 /* The RCS -k options */
 /* General form is [encoding][flags...] */
@@ -130,7 +132,7 @@ static int count_delta_actions (Node *, void *);
 static void putdeltatext (FILE *fp, Deltatext *d, int compress);
 
 static FILE *rcs_internal_lockfile (const char *rcsfile, size_t *lockId);
-static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, size_t lockId);
+static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, const size_t *lockId);
 static char *rcs_lockfilename (const char *filename);
 static int binary_delta(char **buf1, size_t buf1_len, char **buf2, size_t buf2_len, char **delta, size_t *length);
 static void RCS_reparsercsfile (RCSNode *);
@@ -213,6 +215,7 @@ struct rcsdiff_param_t
 #define whitespace(c)	(spacetab[(unsigned char)c] != 0)
 
 static char *rcs_lockfile;
+static bool rcs_lockfile_owned = false;
 static int rcs_lockfd = -1;
 
 /* Open a random RCS file */
@@ -783,7 +786,7 @@ void freercsnode (RCSNode **rnodep)
     }
     xfree ((*rnodep)->path);
 
-	if((*rnodep)->rcsbuf.lockId)
+	if((*rnodep)->rcsbuf.lockId && !(*rnodep)->rcsbuf.lock_skipped)
 		do_unlock_file((*rnodep)->rcsbuf.lockId);
 
 	rcsbuf_close(&(*rnodep)->rcsbuf);
@@ -923,9 +926,19 @@ static int rcsbuf_open(struct rcsbuffer *rcsbuf, const char *filename)
     rcsbuf->at_string = 0;
     rcsbuf->embedded_at = 0;
 
-	if(!orig_lockId)
+	const char *base = last_component (filename);
+	if(!orig_lockId && read_without_lock && !lock_for_write && open_file_survives_rename (fp)
+		&& fncmp (ISDIRSEP (*base) ? base + 1 : base, RCSREPOVERSION RCSEXT) != 0)
+	{
+		rcsbuf->lockId = (size_t)-1;
+		rcsbuf->lock_is_write = false;
+		rcsbuf->lock_skipped = true;
+	}
+	else if(!orig_lockId)
 	{
 		rcsbuf->lockId=do_lock_file(filename, NULL, lock_for_write, 1);
+		rcsbuf->lock_is_write = lock_for_write != 0;
+		rcsbuf->lock_skipped = false;
 		if(!rcsbuf->lockId)
 		{
 			rcsbuf_close(rcsbuf);
@@ -944,7 +957,8 @@ static int rcsbuf_open(struct rcsbuffer *rcsbuf, const char *filename)
  		fp = CVS_FOPEN(filename, FOPEN_BINARY_READ);
  		if(!fp)
 		{
- 			do_unlock_file(rcsbuf->lockId);
+			if(!rcsbuf->lock_skipped)
+				do_unlock_file(rcsbuf->lockId);
  			rcsbuf->lockId=0;
 			rcsbuf_close(rcsbuf); 
 
@@ -2598,7 +2612,6 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
     char *xtag;
     char *nextvers;
     char *cp;
-	char *v,*branch;
 
     /* make sure we have something to look at... */
     assert (rcs != NULL);
@@ -2606,25 +2619,7 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
 	if(!tag)
 		tag="HEAD";
 
-	/* If the file is stale, get the version we locked, not HEAD */
 	assert(rcs->rcsbuf.lockId);
-
-	if(strchr(tag,'.')) /* This is a dotted name.  Convert to branch name */
-	{
-		branch = RCS_branchfromversion(rcs,tag);
-		if(!branch)
-			branch=xstrdup("HEAD");
-	}
-	else
-		branch = xstrdup(tag);
-
-	if(atomic_checkouts)
-	{
-		do_lock_version(rcs->rcsbuf.lockId, branch, &v);
-		xfree(branch);
-		if(v && v[0])
-			return xstrdup(v);
-	}
 
 	if(!strcmp(tag,"HEAD"))
 		return RCS_head(rcs);
@@ -2888,18 +2883,9 @@ char *RCS_getbranchpoint (RCSNode *rcs, char *target)
  */
 char *RCS_head (RCSNode *rcs)
 {
-	char *v;
     /* make sure we have something to look at... */
     assert (rcs != NULL);
 	assert (rcs->rcsbuf.lockId);
-
-	if(atomic_checkouts)
-	{
-		/* If the file is stale, get the version we locked, not HEAD */
-		do_lock_version(rcs->rcsbuf.lockId, rcs->branch?rcs->branch:"HEAD", &v);
-		if(v && v[0])
-			return xstrdup(v);
-	}
 
 	/*
 	* NOTE: we call getbranch with force_tag_match set to avoid any
@@ -7123,9 +7109,10 @@ RETSIGTYPE rcs_cleanup (int sig)
 		error (0, errno, "error closing lock file %s", tmp);
 	    rcs_lockfd = -1;
 	}
-	if (unlink_file (tmp) < 0
+	if (rcs_lockfile_owned && unlink_file (tmp) < 0
 	    && !existence_error (errno))
 	    error (0, errno, "cannot remove %s", tmp);
+	rcs_lockfile_owned = false;
     }
 }
 
@@ -7190,7 +7177,8 @@ static FILE *rcs_internal_lockfile (const char *rcsfile, size_t* lockId)
     assert (rcs_lockfd < 0);
     rcs_lockfile = rcs_lockfilename (rcsfile);
 
-	*lockId = do_lock_file(rcsfile,NULL,1, 1); /* Ask lockserver for an exclusive write lock */
+	if (lockId)
+		*lockId = do_lock_file(rcsfile,NULL,1, 1); /* Ask lockserver for an exclusive write lock */
 
     /* Try to open exclusively.  POSIX.1 guarantees that O_EXCL|O_CREAT
        guarantees an exclusive open.  According to the RCS source, with
@@ -7209,9 +7197,12 @@ static FILE *rcs_internal_lockfile (const char *rcsfile, size_t* lockId)
     /* For Win32, if the file is open, it is locked.  Try to deleted it, otherwise the following open will fail */
     unlink(rcs_lockfile);
 #endif
+    SIG_beginCrSect ();
     rcs_lockfd = CVS_OPEN (rcs_lockfile,
 		       OPEN_BINARY | O_WRONLY | O_CREAT | O_EXCL | O_TRUNC,
 		       S_IRUSR | S_IRGRP | S_IROTH);
+    rcs_lockfile_owned = rcs_lockfd >= 0;
+    SIG_endCrSect ();
 
     if (rcs_lockfd < 0)
     {
@@ -7225,7 +7216,7 @@ static FILE *rcs_internal_lockfile (const char *rcsfile, size_t* lockId)
     return fp;
 }
 
-static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, size_t lockId)
+static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, const size_t *lockId)
 {
     assert (rcs_lockfile != NULL);
     assert (rcs_lockfd >= 0);
@@ -7246,9 +7237,16 @@ static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, size_t lockId)
 	error (1, errno, "error closing lock file %s", rcs_lockfile);
     rcs_lockfd = -1;
 
-    rename_file (rcs_lockfile, rcsfile);
+    SIG_beginCrSect ();
+    const bool renamed = rename_file (rcs_lockfile, rcsfile, false);
+    if (renamed)
+	rcs_lockfile_owned = false;
+    SIG_endCrSect ();
+    if (!renamed)
+	error (1, 0, "could not write %s", fn_root (rcsfile));
 
-	do_unlock_file(lockId);
+	if (lockId)
+		do_unlock_file(*lockId);
 
     {
 	/* Use a temporary to make sure there's no interval
@@ -7283,6 +7281,21 @@ static char *rcs_lockfilename (const char *rcsfile)
     return lockfile;
 }
 
+static void rcs_check_open_file_at_path (RCSNode *rcs)
+{
+#ifndef _WIN32
+	struct stat open_sb, path_sb;
+	if (rcs->rcsbuf.fp == NULL)
+	  return;
+	if (fstat (fileno (rcs->rcsbuf.fp), &open_sb) != 0)
+	  error (1, errno, "cannot fstat %s", fn_root (rcs->path));
+	if (CVS_STAT (rcs->path, &path_sb) != 0)
+	  error (1, errno, "cannot stat %s", fn_root (rcs->path));
+	if (open_sb.st_dev != path_sb.st_dev || open_sb.st_ino != path_sb.st_ino)
+	  error (1, 0, "%s changed after this command read it; run the command again", fn_root (rcs->path));
+#endif
+}
+
 /* Rewrite an RCS file.  The basic idea here is that the caller should
    first call RCS_reparsercsfile, then munge the data structures as
    desired (via RCS_delete_revs, RCS_settag, &c), then call RCS_rewrite.
@@ -7302,6 +7315,7 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
 	size_t lockId_temp;
 
 	TRACE(2,"RCS_rewrite(%s,%s,%s,%d)",rcs?rcs->path:"",newdtext?newdtext->text:"",insertpt,compress_new_delta);
+	assert (!read_without_lock);
 
     if (noexec)
 		return;
@@ -7309,7 +7323,11 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
 	/* Make sure we're operating on an actual file and not a symlink.  */
     resolve_symlink (&(rcs->path));
 
-    fout = rcs_internal_lockfile (rcs->path, &lockId_temp);
+	const bool has_write_lock = rcs->rcsbuf.lockId && rcs->rcsbuf.lock_is_write
+		&& rcs->rcsbuf.filename && !strcmp (rcs->path, rcs->rcsbuf.filename);
+	size_t *const temp_lock = has_write_lock ? NULL : &lockId_temp;
+    fout = rcs_internal_lockfile (rcs->path, temp_lock);
+	rcs_check_open_file_at_path (rcs);
 
 	/* The admin and delta-tree writers below emit thousands of small
 	   stdio calls per file; a large stream buffer keeps that from
@@ -7338,17 +7356,8 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
     RCS_copydeltas (rcs, fout, newdtext, insertpt, compress_new_delta);
 	fflush(fout);
 
-	if(newdtext && atomic_checkouts)
-	{
-		Node *vers = findnode (rcs->versions, newdtext->version);
-		RCSVers *vnode = (RCSVers*)vers->data;
-		char *branch = RCS_branchfromversion(rcs,newdtext->version);
-		do_modified(lockId_temp,newdtext->version,insertpt,branch?branch:"HEAD",(vnode->state && !strcmp(vnode->state,RCSDEAD))?'D':'M');
-		xfree(branch);
-	}
-
     rcsbuf_close (&rcs->rcsbuf);
-    rcs_internal_unlockfile (fout, rcs->path, lockId_temp);
+    rcs_internal_unlockfile (fout, rcs->path, temp_lock);
 
 	/* rcsbuf_close above freed the buffer that every string in the node
 	   points into, so the node is unusable either way.  Release the

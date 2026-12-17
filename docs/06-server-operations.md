@@ -178,6 +178,12 @@ cvtblob -root <cvs_root> -lock_url <lock_server_url> -user <lock_user>
 
 * `-lock_url offline` declares that nobody else is using the repository, so no lock server is
   needed. Use it only when that is actually true.
+* With the default `ReadLocks=no` in `CVSROOT/config`, a reader on Linux or macOS takes no read
+  lock, so the lock does not keep it away from the old revision files that `cvtblob` removes. On a
+  live repository, set `ReadLocks=yes`, wait until each command and server session that started
+  before has ended, and only then start `cvtblob`. The server and `cvtblob` must use the same lock
+  server; with `LockServer=none` in the server config, run `cvtblob` only when nobody else uses the
+  repository.
 * `-max_files` (default 256) bounds how many revisions are held at once, and therefore how much
   scratch space the conversion needs.
 * `-db` (default `cvs_cvt_db.txt`) records progress so an interrupted conversion can resume.

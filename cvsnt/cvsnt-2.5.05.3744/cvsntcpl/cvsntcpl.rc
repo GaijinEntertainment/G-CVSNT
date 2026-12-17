@@ -293,8 +293,6 @@ BEGIN
                     BS_AUTOCHECKBOX | WS_TABSTOP,13,53,85,10
     CONTROL         "Allow remote init commands",IDC_REMOTEINIT,"Button",
                     BS_AUTOCHECKBOX | WS_TABSTOP,13,65,103,10
-    CONTROL         "Atomic Checkouts",IDC_ATOMICCHECKOUTS,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,13,77,73,10
     CONTROL         "Global Scripts",IDC_GLOBALSCRIPT,"Button",
                     BS_AUTOCHECKBOX | WS_TABSTOP,13,89,73,10
     CONTROL         "Enable replication server",IDC_REPLICATION,"Button",
@@ -504,7 +502,6 @@ BEGIN
     IDC_READONLY            "Make the entire server read-only, which prevents modification even by administrators."
     IDC_REMOTEINIT          "Allow server administrators to run 'cvs init' commands remotely."
     IDC_ENABLEZEROCONF      "Publish server details over zeroconf.  Enabled by default."
-    IDC_ATOMICCHECKOUTS     "Ensure that users checking out get a consistent sandbox on busy servers.  This option has a measurable performance penalty so is not enabled by default."
 END
 
 STRINGTABLE 

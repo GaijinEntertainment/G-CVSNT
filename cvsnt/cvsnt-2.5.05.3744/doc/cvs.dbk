@@ -2571,11 +2571,10 @@ $CVSROOT/CVSROOT/writers
       running it should require little or no maintenence.</para>
 
       <para>The lockserver provides file-level locking for the server, which
-      allows much greater concurrency than previous versions of CVS. It also
-      provides checkout atomicity which ensures that you always get a coherent
-      view of the repository. The previous method of locking using directory
-      locks on the filesystem is now depreciated and should not be used as it
-      does not have these advantages.</para>
+      allows much greater concurrency than previous versions of CVS. The
+      previous method of locking using directory locks on the filesystem is
+      now depreciated and should not be used as it does not have this
+      advantage.</para>
 
       <para>Setting up the lockserver under Windows is handled by the setup
       program and happens automatically. Under Unix you need to arrange to run
@@ -5404,37 +5403,20 @@ done
           <primary>Atomic transactions</primary>
         </indexterm><indexterm>
           <primary>Atomicity</primary>
-        </indexterm> Checkouts on cvsnt are atomic which means:</para>
-
-      <para><screen>
-If someone commits some changes in one cvs command,
-then an update by someone else will either get all the
-changes, or none of them.
-</screen></para>
-
-      <para>By default atomic checkouts occur across an entire checkout,
-      (provided the lockserver is running), but atomic commits are only atomic
-      at the file level. For example, given the files</para>
-
-      <para><screen>
-a/one.c
-a/two.c
-b/three.c
-b/four.c
-</screen></para>
-
-      <para>if someone runs</para>
-
-      <para><screen>
-cvs ci a/two.c b/three.c
-</screen></para>
-
-      <para>and someone else runs <command>cvs update</command> at the same
-      time, the person running <command>update</command> will either get all
-      of the changes, or none of them. If however, the person running
+        </indexterm> Checkouts and commits on cvsnt are atomic only at the
+      file level. An update that runs at the same time as a commit of
+      several files can get some of the new revisions and not the others;
+      run the update again to get the others. If the person running
       <command>cvs commit</command> suffers a power failure in the middle of
-      the commit, it is possible that only one of the files will be
+      the commit, it is possible that only some of the files will be
       updated.</para>
+
+      <para>Older versions of cvsnt had the
+      <command>AtomicCheckouts</command> server option, with which the
+      lockserver tried to give one coherent set of revisions to a checkout.
+      This version does not have the option and ignores its value. Set the
+      option off on each older server before a server of this version writes
+      to the same repository.</para>
     </sect1>
 
     <sect1 id="Choosing-a-model">
@@ -14441,6 +14423,42 @@ cvs -s TESTDIR=/work/local/tests
             behaviour by using the line <command>LockServer=none</command>.
             Note however that future versions may not allow this override. See
             also <xref linkend="Lockserver" /></para>
+
+            <para><indexterm>
+                <primary>ReadLocks, in CVSROOT/config</primary>
+              </indexterm></para>
+          </listitem>
+        </varlistentry>
+
+        <varlistentry>
+          <term>ReadLocks=<varname>value</varname></term>
+
+          <listitem>
+            <para>Set <command>ReadLocks</command> to <command>no</command>
+            (the default) or <command>yes</command>. With
+            <command>no</command>, commands that only read the repository
+            and the check pass of <command>tag</command> and
+            <command>rtag</command> skip per-file read locks only when the
+            repository file system keeps an open file readable after a rename
+            replaces it. On Linux this applies to ext2, ext3, ext4, xfs,
+            btrfs, tmpfs, zfs, f2fs and overlayfs. On macOS it applies to
+            apfs and hfs. Directory mapping files always keep their read
+            locks.</para>
+
+            <para>On all other file systems (including NFS, SMB, 9p and FUSE)
+            and on Windows, these commands take read locks because they are
+            necessary there. With <command>ReadLocks=yes</command>, each
+            command takes read locks.</para>
+
+            <para>The conversion tool <command>cvtblob</command> removes the
+            old revision files after it rewrites a <filename>,v</filename>
+            file, so run it on a live repository only with
+            <command>ReadLocks=yes</command>, and only after each command
+            and server session that started before that setting has
+            ended. The server and <command>cvtblob</command> must use the
+            same lock server; with <command>LockServer=none</command>, run
+            <command>cvtblob</command> only when nobody else uses the
+            repository.</para>
 
             <para><indexterm>
                 <primary>LogHistory, in CVSROOT/config</primary>

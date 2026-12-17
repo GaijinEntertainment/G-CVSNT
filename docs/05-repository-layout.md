@@ -197,3 +197,64 @@ Two mechanisms coexist:
 The blob store needs no locking for reads: blobs are immutable, and a partially-written blob lives
 under a temporary name until its final `rename`. Maintenance tools that *delete* blobs
 (`gc-blobs`) do take a lock, via `tools/simpleLock.cpp.inc`.
+
+### Readers without a file lock
+
+A command that does not change the repository reads each `,v` file without a file lock when the
+file system permits it. These commands are the ones without `CVS_CMD_MODIFIES_REPOSITORY` in
+`src/main.cpp` (`update`, `checkout`, `export`, `log`, `status`, `diff`, `annotate`, `ls` and
+others), and the check pass of `tag` and `rtag`. `ReadLocks` in `CVSROOT/config` sets the rule:
+
+- `ReadLocks=no` (the default): the file system decides. `open_file_survives_rename()` in
+  `src/filesubr.cpp` reads the file system type of the open `,v` file. A reader takes no lock on
+  ext2/3/4, XFS, Btrfs, tmpfs, ZFS, F2FS and overlayfs on Linux, and on APFS and HFS+ on macOS.
+  On all other file systems (NFS, SMB, 9p, FUSE and others) and on Windows, it takes its lock.
+- `ReadLocks=yes`: every reader takes its lock.
+
+Why a reader without a lock gets one whole version of each `,v` file:
+
+1. A writer never changes the bytes of an existing `,v` file. `RCS_rewrite()` writes the new
+   text to `,name,`, and `rcs_internal_unlockfile()` renames it onto `name,v` (`src/rcs.cpp`).
+   `RCS_setattic()` moves a file out of `Attic` with a rename (`src/rcs_checkin.cpp`).
+2. A reader opens the `,v` file one time in `rcsbuf_open()` and reads all of it through that
+   handle. A read-only command closes the handle only in `freercsnode()`, so it does not open
+   the path again while it uses the node. `RCS_checkout()` also gets the file mode from the
+   handle.
+3. On the file systems above, a rename changes only the directory entry. The open handle keeps
+   the old file, and its data stays readable until the last handle closes.
+4. Thus the reader sees the version that was at the path when it opened the file: all of the
+   old version or all of the new one, never parts of the two.
+
+With the lock, a reader got the version at the time when its lock started. Without the lock, it
+gets the version at the time when it opened the file. Both are one whole version. The change is
+that a writer does not wait for readers, except on directory history mapping files.
+
+What keeps the lock:
+
+- Every command with `CVS_CMD_MODIFIES_REPOSITORY`, and the write pass of `tag` and `rtag`.
+  `RCS_rewrite()` asserts that it does not run in a reader without locks.
+- Directory history mapping files (`RCSREPOVERSION`). `src/update.cpp`, `src/checkout.cpp` and
+  `src/recurse.cpp` parse one mapping file more than one time in a command. While the first
+  node is alive, its lock stops a writer, so the next parse gets the same version.
+- The fallback parse in `Version_TS()` (`src/vers_ts.cpp`). It occurs when the first parse in
+  `src/recurse.cpp` did not find the file. Then two `Version_TS()` calls can parse the same file,
+  and the lock of the first node keeps the second on the same version.
+
+Limits, the same with and without the lock:
+
+- The unit is one file, not one command. A commit of many files can occur between the reads of
+  two files, because a reader holds each lock only while it uses that file.
+- `add_rcs_file()` (`src/import.cpp`) writes a new `,v` file in place. A reader that finds the
+  file during this write can read a part of it. `commit` holds a shared read lock on the new
+  file at this time (`src/commit.cpp`), and `import` holds no file lock.
+- Directory lists and `Attic` lookups (`src/find_names.cpp`, `RCS_parse()`) occur before any
+  file lock. A file that moves out of `Attic` during a command can be missed.
+
+One limit needs `ReadLocks=yes`: legacy binary revision files beside a `,v` file are separate
+files, and `RCS_cmp_file()` reads them. `cvtblob` deletes them after it converts the `,v` file.
+On a live repository, set `ReadLocks=yes`, wait until each command and server session that started
+before has ended (each reads the config one time, at its start), and only then start `cvtblob`.
+The readers and `cvtblob` must use the same lock server. With `LockServer=none`, run `cvtblob`
+only when nobody else uses the repository.
+
+`t_read_locks` in `testcvs/regress.py` counts the lock calls of each command in the trace.
