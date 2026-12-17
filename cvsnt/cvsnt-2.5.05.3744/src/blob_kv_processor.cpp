@@ -89,7 +89,8 @@ struct KVNetworkProcessor:public BlobNetworkProcessor
   {
     if (attempt >= provider.attemptsCount(id))
     {
-      stop_blob_push_client(client);
+      if (provider.attemptsCount(id) > 1)
+        stop_blob_push_client(client);
       attempt = 0;
     }
     return is_valid(client) || init();
