@@ -745,6 +745,12 @@ export CVSROOT
         because cvsnt needs to create lock files (<xref
         linkend="Concurrency" />).</para>
 
+        <para>The next paragraph applies only to older versions of cvsnt. This
+        version neither reads nor writes <command>CVSROOT/val-tags</command>,
+        so users need no write access to it. <command>cvs init</command> still
+        creates the empty file for an older cvsnt that serves the same
+        repository.</para>
+
         <para>Also note that users must have write access to the
         <command>CVSROOT/val-tags</command> file. cvsnt uses it to keep track
         of what tags are valid tag names (it is sometimes updated when tags
@@ -15226,6 +15232,11 @@ cvs commit: Rebuilding administrative file database
           <varname>tag</varname></term>
 
           <listitem>
+            <para>The following advice applies only to older versions of
+            cvsnt. This version neither reads nor writes the
+            <command>val-tags</command> file and does not give this message.
+            Each command looks for the tag in each file.</para>
+
             <para>This message means that cvsnt isn't familiar with the tag
             <varname>tag</varname>. Usually this means that you have mistyped
             a tag name; however there are (relatively obscure) cases in which

@@ -877,7 +877,10 @@ int unlink_file (const char *f)
 
 	if(!DeleteFile(fn))
 	{
-		_dosmaperr(GetLastError());
+		DWORD err = GetLastError();
+		if(fa&FILE_ATTRIBUTE_READONLY)
+			SetFileAttributes(fn,fa);
+		_dosmaperr(err);
 		return -1;
 	}
 	return 0;

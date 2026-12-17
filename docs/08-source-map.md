@@ -50,7 +50,6 @@ sending requests) and the server half (executing against the repository), separa
 | `classify.cpp`, `vers_ts.cpp` | | Deciding a file's state (up-to-date / modified / needs merge / …) |
 | `exclude.cpp` | | Local-only `.cvsexclude` filtering of the working copy (client side) |
 | `hash.cpp` | 521 | The `List`/`Node` container used pervasively for entries, files, directories |
-| `httplib.h` | 6707 | Vendored single-header HTTP client, used by the HTTP blob back-end |
 
 #### Gaijin-specific files in `src/`
 
@@ -60,7 +59,6 @@ sending requests) and the server half (executing against the repository), separa
 | `blob_operations.cpp` | Reference encode/decode, session MAC |
 | `blob_network_processor.h` | `BlobNetworkProcessor` / `UrlProvider` interfaces |
 | `blob_kv_processor.cpp` | Native `blob_push` transport |
-| `blob_http_processor.cpp` | HTTP transport |
 | `download_blob_to.cpp` | Client download orchestration, worker threads, URL failover |
 | `rcs_cvt_kB.cpp` | `-kB` conversion helpers |
 | `concurrent_queue.h` | Work queue for parallel downloads |
@@ -151,18 +149,6 @@ Small and self-contained. Read it in full before touching anything blob-related.
 5. `keyValueServer/include/blob_push_protocol.h` — the blob protocol, in one file.
 6. `ca_blobs_fs/content_addressed_fs.h` and `ca_blobs_fs/src/content_addressed_fs.cpp` — the store.
 7. `src/rcs.cpp` — last, and carefully. Everything about repository integrity lives here.
-
-## Dead code
-
-Three files are present in the tree but are in **no build file** and are included by nothing except
-each other:
-
-* `src/Modules1.cpp` / `Modules1.h`
-* `src/Modules2.cpp` / `Modules2.h`
-* `src/RecurseRepository.cpp` / `RecurseRepository.h`
-
-They appear in neither `src/Makefile.am` nor `cvsnt.vcxproj`. Do not use them as a reference for how
-anything currently works, and do not "fix" bugs in them expecting an effect.
 
 ## Conventions to expect
 

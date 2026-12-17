@@ -18,6 +18,8 @@ Exit status is 0 if every test passed.
 
 import argparse
 import contextlib
+import errno
+import hashlib
 import os
 import re
 import shutil
@@ -137,6 +139,11 @@ class PserverShim:
             p.stdin.close()
 
         threading.Thread(target=to_server, daemon=True).start()
+        self._pump(p, conn)
+        p.wait()
+        conn.close()
+
+    def _pump(self, p, conn):
         try:
             while True:
                 data = p.stdout.read1(65536)
@@ -145,8 +152,6 @@ class PserverShim:
                 conn.sendall(data)
         except OSError:
             p.kill()
-        p.wait()
-        conn.close()
 
 
 def write(path, text):
@@ -350,6 +355,116 @@ def t_tag_branch(r):
         # A branch tag is stored as a magic revision: <branchpoint>.0.<n>
         check(re.match(r"^1\.2\.0\.\d+$", m.group(1)) is not None,
               "BR1 is not a magic branch revision: %r" % m.group(1))
+
+
+@test("a new tag is written first in the symbol list, byte for byte, and later commands see it")
+def t_tag_raw_symbols(r):
+    r.import_tree("m", {"a.txt": "one\n", "b.txt": "two\n"})
+    wc = r.checkout("m")
+    files = {"a.txt": "one\nsecond\n", "b.txt": "two\nsecond\n"}
+    for name, content in files.items():
+        write(os.path.join(wc, name), content)
+    r.cvs(["commit", "-m", "second"], cwd=wc)
+    r.cvs(["tag", "T1"], cwd=wc)
+    r.cvs(["tag", "T2"], cwd=wc)
+
+    def archive(name):
+        with open(os.path.join(r.repo, "m", name + ",v"), "rb") as f:
+            return f.read()
+
+    def check_insert(args, symbol, names, cwd=None):
+        before = {name: archive(name) for name in names}
+        r.cvs(["-f"] + args, cwd=cwd)
+        for name, data in before.items():
+            pos = data.index(b"\nsymbols") + len(b"\nsymbols")
+            expected = data[:pos] + b"\n\t" + symbol + data[pos:]
+            check_eq(archive(name), expected, name + ",v after " + " ".join(args))
+
+    check_insert(["tag", "NEW"], b"NEW:1.2", files, cwd=wc)
+    check_insert(["rtag", "NEW2", "m"], b"NEW2:1.2", files)
+
+    before = {name: archive(name) for name in files}
+    r.cvs(["-f", "tag", "NEW"], cwd=wc)
+    for name in files:
+        check_eq(archive(name), before[name], name + ",v after repeated tag NEW")
+
+    files["a.txt"] += "third\n"
+    write(os.path.join(wc, "a.txt"), files["a.txt"])
+    r.cvs(["commit", "-m", "third", "a.txt"], cwd=wc)
+    old = archive("a.txt")
+    _, out = r.cvs(["-f", "tag", "NEW", "a.txt"], cwd=wc)
+    check("NEW already exists on version 1.2 : NOT MOVING tag to version 1.3" in out,
+          "missing warning for tag NEW without -F:\n" + out)
+    check_eq(archive("a.txt"), old, "a.txt,v after tag NEW without -F")
+    r.cvs(["-f", "tag", "-F", "NEW", "a.txt"], cwd=wc)
+    data = archive("a.txt")
+    pos = data.index(b"\nsymbols") + len(b"\nsymbols")
+    symbols = data[pos:data.index(b";", pos)].split()
+    expected = [b"NEW:1.3", b"NEW2:1.2", b"T1:1.2", b"T2:1.2",
+                b"VENDOR:1.1.1", b"REL0:1.1.1.1"]
+    check_eq(sorted(symbols), sorted(expected), "a.txt,v symbols after tag -F NEW")
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=wc)
+    check(re.search(r"^\tNEW:\s*1\.3$", out, re.M) is not None,
+          "NEW did not move to 1.3:\n" + out)
+
+    r.cvs(["-f", "checkout", "-r", "REL0", "-d", "fresh", "m"])
+    fresh = os.path.join(r.wc, "fresh")
+    write(os.path.join(wc, "b.txt"), files["b.txt"] + "third\n")
+    r.cvs(["commit", "-m", "third", "b.txt"], cwd=wc)
+    data = archive("b.txt")
+    check(data.startswith(b"head\t1.3;"), "b.txt,v head is not 1.3")
+    pos = data.index(b"\nsymbols") + len(b"\nsymbols")
+    symbols = data[pos:data.index(b";", pos)]
+    check(b"\n\tNEW:1.2\n" in symbols + b"\n", "b.txt,v NEW does not point to 1.2")
+    r.cvs(["-f", "update", "-r", "NEW"], cwd=fresh)
+    for name, content in files.items():
+        check_eq(read(os.path.join(fresh, name)), content, name + " at NEW")
+
+    check_insert(["tag", "NEW3X", "a.txt"], b"NEW3X:1.3", ["a.txt"], cwd=wc)
+    check_insert(["tag", "XNEW3", "a.txt"], b"XNEW3:1.3", ["a.txt"], cwd=wc)
+    check_insert(["tag", "NEW3", "a.txt"], b"NEW3:1.3", ["a.txt"], cwd=wc)
+
+
+@test("tag -b of a new name takes the next free branch number and writes it first, byte for byte")
+def t_tag_branch_raw_symbols(r):
+    r.import_tree("m", {"a.txt": "one\n"})
+    wc = r.checkout("m")
+    write(os.path.join(wc, "a.txt"), "one\ntwo\n")
+    r.cvs(["-f", "commit", "-m", "second"], cwd=wc)
+    r.cvs(["-f", "tag", "-b", "B1"], cwd=wc)
+    r.cvs(["-f", "tag", "-b", "B2"], cwd=wc)
+    r.cvs(["-f", "update", "-r", "B2"], cwd=wc)
+    write(os.path.join(wc, "a.txt"), "one\ntwo\nb2\n")
+    r.cvs(["-f", "commit", "-m", "on b2"], cwd=wc)
+    r.cvs(["-f", "update", "-A"], cwd=wc)
+    r.cvs(["-f", "tag", "-d", "-B", "B2"], cwd=wc)
+
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=wc)
+    check(re.search(r"^\tB1:\s*1\.2\.0\.2$", out, re.M) is not None, "missing B1 at 1.2.0.2:\n" + out)
+    check("\tB2:" not in out, "B2 still present after deletion:\n" + out)
+    check("revision 1.2.4.1" in out.splitlines(), "log lacks revision 1.2.4.1:\n" + out)
+
+    def archive():
+        with open(os.path.join(r.repo, "m", "a.txt,v"), "rb") as f:
+            return f.read()
+
+    def check_insert(tag, symbol):
+        data = archive()
+        r.cvs(["-f", "tag", "-b", tag], cwd=wc)
+        pos = data.index(b"\nsymbols") + len(b"\nsymbols")
+        expected = data[:pos] + b"\n\t" + symbol + data[pos:]
+        check_eq(archive(), expected, "a.txt,v after tag -b " + tag)
+
+    check_insert("NEWB", b"NEWB:1.2.0.6")
+    check_insert("NEWB2", b"NEWB2:1.2.0.8")
+
+    r.cvs(["-f", "checkout", "-d", "fresh", "m"])
+    fresh = os.path.join(r.wc, "fresh")
+    r.cvs(["-f", "update", "-r", "NEWB"], cwd=fresh)
+    write(os.path.join(fresh, "a.txt"), "one\ntwo\nnewb\n")
+    r.cvs(["-f", "commit", "-m", "on newb"], cwd=fresh)
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=fresh)
+    check("revision 1.2.6.1" in out.splitlines(), "log lacks revision 1.2.6.1:\n" + out)
 
 
 @test("update -r makes the tag sticky, update -A clears it")
@@ -915,6 +1030,32 @@ def t_read_locks(r):
              "content after second checkout")
 
 
+@test("a plain tag parses each ,v file two times, not three")
+def t_tag_parse_count(r):
+    r.import_tree("m", {"a.txt": "one" + chr(10)})
+    wc = r.checkout("m")
+
+    def opens(args):
+        _, out = r.cvs(["-t", "-t", "-t"] + args, cwd=wc)
+        return sum(1 for l in out.split(chr(10)) if "rcsbuf_open(" in l and "/m/a.txt,v)" in l)
+
+    def tag_rev(name):
+        _, out = r.cvs(["log", "a.txt"], cwd=wc)
+        m = re.search(r"^\t%s: (\S+)" % name, out, re.M)
+        return m.group(1) if m else None
+
+    check_eq(opens(["tag", "T1"]), 2, "opens of a.txt,v in cvs tag T1")
+    check_eq(opens(["tag", "-b", "B1"]), 2, "opens of a.txt,v in cvs tag -b B1")
+    write(os.path.join(wc, "a.txt"), "one" + chr(10) + "two" + chr(10))
+    r.cvs(["commit", "-m", "second"], cwd=wc)
+    check_eq(tag_rev("T1"), "1.1.1.1", "revision of T1 before the move")
+    check_eq(opens(["tag", "-F", "T1"]), 2, "opens of a.txt,v in cvs tag -F T1")
+    check_eq(tag_rev("T1"), "1.2", "revision of T1 after the move")
+    check_eq(opens(["tag", "-d", "T1"]), 2, "opens of a.txt,v in cvs tag -d T1")
+    check_eq(tag_rev("T1"), None, "revision of T1 after tag -d")
+    check_eq(tag_rev("B1"), "1.1.1.1.0.2", "revision of B1 after the tag commands")
+
+
 @test("text file bigger than the RCS parse buffer round trips")
 def t_large_text(r):
     # ~205 KiB, which crosses several 64 KiB RCSBUF_BUFSIZE boundaries in
@@ -939,6 +1080,51 @@ def t_large_text(r):
     r.cvs(["checkout", "m"], cwd=wc2root)
     check_eq(read(os.path.join(wc2root, "m", "big.txt")), payload + "tail\n",
              "content after second checkout")
+
+
+_ADMIN_DESC = "a second admin -t replaces the description"
+
+
+@test(_ADMIN_DESC)
+def t_admin_desc(r):
+    r.import_tree("m", {"a.txt": "one\n"})
+    wc = r.checkout("m")
+    _, out = r.cvs(["log", "a.txt"], cwd=wc)
+    author = re.search(r"author: ([^;]+);", out)
+    if not check(author is not None, "log lacks the author:\n" + out):
+        return
+    write(os.path.join(r.repo, "CVSROOT", "admin"), author.group(1) + "\n")
+
+    def desc():
+        rc, out = r.cvs(["log", "-t", "a.txt"], cwd=wc, expect_ok=False)
+        if not check_eq(rc, 0, "log -t failed:\n" + out):
+            return None
+        lines = iter(out.splitlines())
+        for line in lines:
+            if line == "description:":
+                break
+        text = []
+        for line in lines:
+            if line.startswith("===="):
+                return "\n".join(text)
+            text.append(line)
+
+    def set_desc(text):
+        rc, out = r.cvs(["admin", "-t-" + text, "a.txt"], cwd=wc, expect_ok=False)
+        return check_eq(rc, 0, "admin -t-%s failed:\n%s" % (text, out))
+
+    if not set_desc("first description"):
+        return
+    if not check_eq(desc(), "first description", "description after first admin -t"):
+        return
+    if not set_desc("second description"):
+        return
+    if not check_eq(desc(), "second description", "description after second admin -t"):
+        return
+
+    if not set_desc("third description"):
+        return
+    check_eq(desc(), "third description", "description after third admin -t")
 
 
 @test("empty file round trips")
@@ -1305,6 +1491,493 @@ def t_blob_transfer_bad_hash(r):
     check(not created, "Blob-transfer under another hash left files: %r" % created)
 
 
+def _reserve_master_blob_port():
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", 2403))
+    except OSError as e:
+        s.close()
+        if e.errno == errno.EADDRINUSE or getattr(e, "winerror", None) in (10013, 10048):
+            return None
+        raise
+    return s
+
+
+@test("a checkout whose blob downloads fail ends with an error status and says how many files it did not get")
+def t_blob_download_failure_reported(r):
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = thread = None
+    try:
+        n = 40
+        imp = os.path.join(r.root, "impblobs")
+        os.makedirs(imp)
+        for i in range(n):
+            with open(os.path.join(imp, "b%02d.dat" % i), "wb") as f:
+                f.write(bytes([i]) * 300 + bytes(range(256)))
+        r.cvs(["import", "-kB", "-m", "i", "mb", "VENDOR", "REL0"], cwd=imp)
+
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        s.settimeout(0.2)
+        port = s.getsockname()[1]
+        connections = 0
+
+        def accept_connections():
+            nonlocal connections
+            while True:
+                try:
+                    conn, _ = s.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                connections += 1
+                conn.close()
+
+        thread = threading.Thread(target=accept_connections, daemon=True)
+        thread.start()
+
+        shim = PserverShim(r.repo.replace(os.sep, "/"))
+        rc, out = run(["-f", "-d", shim.root(), "checkout", "mb"], cwd=r.wc, expect_ok=False,
+                      env={"CVS_BLOBS_URL": "127.0.0.1@%d" % port, "CVS_BLOB_DOWNLOAD_THREADS": "4", "CVS_ENCRYPT_BLOBS": "OFF"})
+    finally:
+        try:
+            if shim is not None:
+                run(["-f", "-d", shim.root(), "logout"], cwd=r.wc, expect_ok=False,
+                    env={"CVS_BLOBS_URL": "127.0.0.1@%d" % port, "CVS_BLOB_DOWNLOAD_THREADS": "4", "CVS_ENCRYPT_BLOBS": "OFF"})
+                shim.close()
+        finally:
+            master.close()
+            if s is not None:
+                s.close()
+            if thread is not None:
+                thread.join()
+    check_eq(rc, 1, "status of a checkout with a dead blob server (output:" + chr(10) + out + ")")
+    check("%d binary file(s) were not transferred" % n in out,
+          "no summary line for the files that did not arrive:" + chr(10) + out)
+    tried = len(set(re.findall(r"ERROR: can't download (\S+) <", out)))
+    check(16 <= tried <= 19,
+          "%d files tried; 4 workers must go on after a failed file and stop after 16:" % tried + chr(10) + out)
+    check(connections >= tried,
+          "%d connections to the blob endpoint for %d failed files; each file must ask the endpoint again:" % (connections, tried) + chr(10) + out)
+    mb = os.path.join(r.wc, "mb")
+    got = sorted(f for f in os.listdir(mb) if f.endswith(".dat")) if os.path.isdir(mb) else []
+    check(not got, "files arrived from a dead blob server: %r" % got)
+
+
+@test("a blob endpoint that accepts the connection and sends no greeting fails the file; the client hangs up first")
+def t_blob_greeting_timeout(r):
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = thread = None
+    connection_threads = []
+    client_closed_first = []
+    try:
+        imp = os.path.join(r.root, "impgreet")
+        os.makedirs(imp)
+        with open(os.path.join(imp, "b.dat"), "wb") as f:
+            f.write(bytes(range(256)))
+        r.cvs(["import", "-kB", "-m", "i", "mgreet", "VENDOR", "REL0"], cwd=imp)
+
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        s.settimeout(0.2)
+        port = s.getsockname()[1]
+
+        def wait_for_close(conn):
+            with conn:
+                conn.settimeout(90)
+                try:
+                    client_closed_first.append(conn.recv(1) == b"")
+                except socket.timeout:
+                    client_closed_first.append(False)
+                except OSError:
+                    client_closed_first.append(True)
+
+        def accept_connections():
+            while True:
+                try:
+                    conn, _ = s.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                worker = threading.Thread(target=wait_for_close, args=(conn,), daemon=True)
+                worker.start()
+                connection_threads.append(worker)
+
+        thread = threading.Thread(target=accept_connections, daemon=True)
+        thread.start()
+
+        env = {"CVS_BLOBS_URL": "127.0.0.1@%d" % port, "CVS_BLOB_DOWNLOAD_THREADS": "1", "CVS_ENCRYPT_BLOBS": "OFF"}
+        shim = PserverShim(r.repo.replace(os.sep, "/"))
+        rc, out = run(["-f", "-d", shim.root(), "checkout", "mgreet"], cwd=r.wc, expect_ok=False, env=env)
+    finally:
+        try:
+            if shim is not None:
+                run(["-f", "-d", shim.root(), "logout"], cwd=r.wc, expect_ok=False, env=env)
+                shim.close()
+        finally:
+            master.close()
+            if s is not None:
+                s.close()
+            if thread is not None:
+                thread.join()
+            for worker in connection_threads:
+                worker.join()
+    check_eq(rc, 1, "status of a checkout with a silent blob endpoint (output:" + chr(10) + out + ")")
+    check("1 binary file(s) were not transferred" in out,
+          "no summary line for the file that did not arrive:" + chr(10) + out)
+    check(client_closed_first, "no connection to the silent blob endpoint:" + chr(10) + out)
+    check(all(client_closed_first),
+          "the client must give up a silent endpoint itself, not wait until the endpoint closes: %r" % client_closed_first + chr(10) + out)
+
+
+@test("a commit of a -kB file goes over the CVS connection when the blob server is dead")
+def t_blob_upload_fallback(r):
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = None
+    try:
+        r.import_tree("mu", {"a.txt": "one" + chr(10)})
+        seed = os.path.join(r.root, "impseed")
+        os.makedirs(seed)
+        with open(os.path.join(seed, "s.dat"), "wb") as f:
+            f.write(bytes(range(256)))
+        r.cvs(["import", "-kB", "-m", "seed", "seed", "VENDOR", "REL0"], cwd=seed)
+        wcroot = os.path.join(r.root, "pswc")
+        os.makedirs(wcroot)
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        dead = s.getsockname()[1]
+        env = {"CVS_BLOBS_URL": "127.0.0.1@%d" % dead, "CVS_BLOB_DOWNLOAD_THREADS": "4", "CVS_ENCRYPT_BLOBS": "OFF"}
+
+        shim = PserverShim(r.repo.replace(os.sep, "/"))
+        rc, out = run(["-f", "-d", shim.root(), "checkout", "mu"], cwd=wcroot, expect_ok=False, env=env)
+        if not check_eq(rc, 0, "checkout over :pserver: failed:" + chr(10) + out):
+            return
+        wc = os.path.join(wcroot, "mu")
+        files = {"u%d.dat" % i: bytes([i]) * 300 + bytes(range(256)) for i in range(3)}
+        for name, data in files.items():
+            with open(os.path.join(wc, name), "wb") as f:
+                f.write(data)
+        run(["-f", "add", "-kB"] + list(files), cwd=wc, env=env)
+        rc, out = run(["-f", "commit", "-m", "bin"], cwd=wc, expect_ok=False, env=env)
+        check_eq(rc, 0, "status of the commit with a dead blob server (output:" + chr(10) + out + ")")
+        check("can't upload file" in out,
+              "the pre-send did not fail, so the test did not use the fallback; is a blob server on 127.0.0.1:2403?" + chr(10) + out)
+    finally:
+        try:
+            if shim is not None:
+                run(["-f", "-d", shim.root(), "logout"], cwd=wcroot, expect_ok=False, env=env)
+                shim.close()
+        finally:
+            master.close()
+            if s is not None:
+                s.close()
+
+    local = os.path.join(r.root, "local")
+    os.makedirs(local)
+    r.cvs(["checkout", "mu"], cwd=local)
+    for name, data in files.items():
+        path = os.path.join(local, "mu", name)
+        if check(os.path.isfile(path), name + " missing from local checkout"):
+            with open(path, "rb") as f:
+                check_eq(f.read(), data, name + " content after local checkout")
+
+
+@test("an update that cannot remove a busy -kB file keeps its old revision in CVS/Entries")
+def t_blob_update_busy_file(r):
+    if sys.platform != "win32":
+        print("          (skipped: an open file can be removed on this system)")
+        return
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = thread = None
+    try:
+        payload1 = bytes(range(256))
+        payload2 = b"B" * 300 + payload1
+        imp = os.path.join(r.root, "impblobs")
+        os.makedirs(imp)
+        with open(os.path.join(imp, "busy.dat"), "wb") as f:
+            f.write(payload1)
+        r.cvs(["import", "-kB", "-n", "-m", "i", "mk"], cwd=imp)
+
+        wc = r.checkout("mk")
+        path = os.path.join(wc, "busy.dat")
+        wc2root = os.path.join(r.root, "wc2")
+        os.makedirs(wc2root)
+        r.cvs(["checkout", "mk"], cwd=wc2root)
+        wc2 = os.path.join(wc2root, "mk")
+        with open(os.path.join(wc2, "busy.dat"), "wb") as f:
+            f.write(payload2)
+        r.cvs(["commit", "-m", "second", "busy.dat"], cwd=wc2)
+
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        s.settimeout(0.2)
+        port = s.getsockname()[1]
+        connections = 0
+
+        def accept_connections():
+            nonlocal connections
+            while True:
+                try:
+                    conn, _ = s.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                connections += 1
+                conn.close()
+
+        thread = threading.Thread(target=accept_connections, daemon=True)
+        thread.start()
+
+        env = {"CVS_BLOBS_URL": "127.0.0.1@%d" % port, "CVS_BLOB_DOWNLOAD_THREADS": "4", "CVS_ENCRYPT_BLOBS": "OFF"}
+        shim = PserverShim(r.repo.replace(os.sep, "/"))
+        with open(path, "rb"):
+            rc, out = run(["-f", "-d", shim.root(), "update"], cwd=wc, expect_ok=False, env=env)
+    finally:
+        try:
+            if shim is not None:
+                run(["-f", "-d", shim.root(), "logout"], cwd=r.wc, expect_ok=False, env=env)
+                shim.close()
+        finally:
+            master.close()
+            if s is not None:
+                s.close()
+            if thread is not None:
+                thread.join()
+
+    check_eq(rc, 1, "status of an update with a busy file:\n" + out)
+    check_eq(connections, 0, "the client asked the blob endpoint for a file that it could not replace")
+    check("1 binary file(s) were not transferred" in out, "no summary line for busy.dat:\n" + out)
+    check(any("cannot replace" in line and "busy.dat" in line for line in out.splitlines()), "update did not name busy.dat:\n" + out)
+    entry = entries_of(wc).get("busy.dat", "")
+    check(entry.startswith("/busy.dat/1.1/"), "wrong CVS/Entries revision for busy.dat: " + entry)
+    with open(path, "rb") as f:
+        check_eq(f.read(), payload1, "busy.dat content after update")
+
+
+class _HoldingShim(PserverShim):
+    def __init__(self, repo, release):
+        self.release = release
+        self.released_before_cut = False
+        super().__init__(repo)
+
+    def _pump(self, p, conn):
+        def cut_connection():
+            self.released_before_cut = self.release.wait(60)
+            with contextlib.suppress(OSError):
+                conn.shutdown(socket.SHUT_RDWR)
+            conn.close()
+
+        threading.Thread(target=cut_connection, daemon=True).start()
+        pending = b""
+        saw_blob = False
+        try:
+            while True:
+                data = p.stdout.read1(65536)
+                if not data:
+                    break
+                pending += data
+                if b"Blob-ref " in pending or b"Blob-ref-created " in pending:
+                    saw_blob = True
+                if saw_blob and pending.endswith(b"ok\n"):
+                    end = len(pending) - 3
+                else:
+                    end = pending.rfind(b"\n") + 1
+                if end:
+                    conn.sendall(pending[:end])
+                    pending = pending[end:]
+        except OSError:
+            while p.stdout.read1(65536):
+                pass
+
+
+_FATAL_EXIT_NAME = "a fatal error while blob workers wait ends with status 1, not a crash"
+@test(_FATAL_EXIT_NAME)
+def t_blob_fatal_exit_with_workers(r):
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = thread = None
+    connections = []
+    release = threading.Event()
+    try:
+        imp = os.path.join(r.root, "impblobs")
+        os.makedirs(imp)
+        for i in range(8):
+            with open(os.path.join(imp, "b%02d.dat" % i), "wb") as f:
+                f.write(bytes([i]) * 64 + bytes(range(256)))
+        r.cvs(["import", "-kB", "-m", "i", "mf", "VENDOR", "REL0"], cwd=imp)
+
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        s.settimeout(0.2)
+        port = s.getsockname()[1]
+
+        def accept_connections():
+            while True:
+                try:
+                    conn, _ = s.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                connections.append(conn)
+                if len(connections) == 1:
+                    release.set()
+
+        thread = threading.Thread(target=accept_connections, daemon=True)
+        thread.start()
+
+        env = {"CVS_BLOBS_URL": "127.0.0.1@%d" % port, "CVS_BLOB_DOWNLOAD_THREADS": "4", "CVS_ENCRYPT_BLOBS": "OFF"}
+        shim = _HoldingShim(r.repo.replace(os.sep, "/"), release)
+        rc, out = run(["-f", "-d", shim.root(), "checkout", "mf"], cwd=r.wc, expect_ok=False, env=env)
+    finally:
+        if shim is not None:
+            with contextlib.suppress(Exception):
+                run(["-f", "-d", shim.root(), "logout"], cwd=r.wc, expect_ok=False, env=env)
+            shim.close()
+        if s is not None:
+            s.close()
+        if thread is not None:
+            thread.join()
+        for conn in connections:
+            conn.close()
+        master.close()
+    check(shim.released_before_cut, "no blob worker connected before the checkout was cut:" + chr(10) + out)
+    check_eq(rc, 1, "status of a checkout cut while blob workers wait (output:" + chr(10) + out + ")")
+    check(re.search(r"end of file from server|reading from server", out) is not None, "missing server disconnect diagnostic (output:" + chr(10) + out + ")")
+    check("terminat" not in out, "checkout reported abnormal termination:" + chr(10) + out)
+
+
+_BLOB_NO_STORE = "a Blob-transfer into a repository with no blobs/ directory stores the blob"
+
+
+def _blob_transfer(r, arg, body, tail=b"", timeout=120):
+    responses = " ".join(word for word in VALID_RESPONSES.split()
+                         if word not in ("Blob-url", "Blob-OTP"))
+    reqs = "".join(s + "\n" for s in [
+        "Root " + r.repo.replace(os.sep, "/"),
+        "Valid-responses " + responses,
+        "UseUnchanged",
+        "Blob-transfer " + arg,
+        str(body if isinstance(body, int) else len(body)),
+    ]).encode("utf-8")
+    cmd = [CVS] + (["-L", LIBDIR] if LIBDIR else []) + ["--allow-root=" + r.repo, "server"]
+    p = subprocess.Popen(cmd, cwd=tempfile.mkdtemp(dir=r.root), stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    stdin = p.stdin
+    p.stdin = None
+    closed_early = [False]
+
+    def write_request():
+        try:
+            stdin.write(reqs)
+            if isinstance(body, int):
+                chunk = bytes(1 << 20)
+                count, remainder = divmod(body, len(chunk))
+                for _ in range(count):
+                    stdin.write(chunk)
+                stdin.write(chunk[:remainder])
+            else:
+                stdin.write(body)
+            stdin.write(tail)
+            stdin.flush()
+        except OSError:
+            closed_early[0] = True
+        with contextlib.suppress(OSError):
+            stdin.close()
+
+    writer = threading.Thread(target=write_request, daemon=True)
+    writer.start()
+    try:
+        out_b, err_b = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        p.kill()
+        exc.output, exc.stderr = p.communicate()
+        raise
+    writer.join(timeout=timeout)
+    return p.returncode, out_b.decode("utf-8", "replace"), err_b.decode("utf-8", "replace"), closed_early[0]
+
+
+@test(_BLOB_NO_STORE)
+def t_blob_transfer_no_store(r):
+    blobs = os.path.join(r.repo, "blobs")
+    imp = os.path.join(r.root, "impblob")
+    os.makedirs(imp)
+    with open(os.path.join(imp, "b.dat"), "wb") as f:
+        f.write(bytes(range(256)))
+    r.cvs(["import", "-kB", "-m", "i", "mb", "VENDOR", "REL0"], cwd=imp)
+    stored = [os.path.join(d, n) for d, _, files in os.walk(blobs) for n in files]
+    if not check_eq(len(stored), 1, "blobs stored by import -kB"):
+        return
+    rel = os.path.relpath(stored[0], blobs)
+    blob_hash = os.path.basename(rel)
+    with open(stored[0], "rb") as f:
+        body = f.read()
+
+    shutil.rmtree(blobs)
+    rc, out, err, _ = _blob_transfer(r, blob_hash, body)
+    details = "\nstdout:\n%s\nstderr:\n%s" % (out, err)
+    check_eq(rc, 0, "Blob-transfer exit status with a missing blob store" + details)
+    check(out == "", "a stored Blob-transfer must give no response" + details)
+    path = os.path.join(blobs, rel)
+    if check(os.path.isfile(path), "Blob-transfer did not store " + rel):
+        with open(path, "rb") as f:
+            check(f.read() == body, "Blob-transfer changed the bytes of " + rel)
+
+    if os.path.isdir(blobs):
+        shutil.rmtree(blobs)
+    write(blobs, "")
+    tail = ("Blob-transfer " + "cd" * 32 + "\n16\n").encode("utf-8") + b"\0" * 16 + b"noop\n"
+    rc, out, err, closed_early = _blob_transfer(r, "ab" * 32, b"\0" * (4 << 20), tail=tail)
+    os.remove(blobs)
+    details = "\nstdout:\n%s\nstderr:\n%s" % (out, err)
+    check(closed_early is False, "the server closed the connection before it read the blob body" + details)
+    check_eq(rc, 0, "Blob-transfer exit status with an unwritable blob store" + details)
+    check(re.fullmatch(r"E [^\n]*cannot store blob " + "ab" * 32 + r"\nok\n", out),
+          "expected one E line that names the first blob, then ok" + details)
+
+
+@test("a Blob-transfer above 2 GiB is read whole")
+def t_blob_transfer_above_2gib(r):
+    blobs = os.path.join(r.repo, "blobs")
+    if os.path.isdir(blobs):
+        shutil.rmtree(blobs)
+    write(blobs, "")
+    try:
+        rc, out, err, closed_early = _blob_transfer(r, "ab" * 32, 2**31 + 1, tail=b"noop\n", timeout=300)
+    except subprocess.TimeoutExpired as exc:
+        fail("Blob-transfer timed out\nstdout:\n%s\nstderr:\n%s" %
+             (exc.stdout.decode("utf-8", "replace"), exc.stderr.decode("utf-8", "replace")))
+        return
+    finally:
+        os.remove(blobs)
+    details = "\nstdout:\n%s\nstderr:\n%s" % (out, err)
+    check(closed_early is False, "the server closed the connection before it read the blob body" + details)
+    check_eq(rc, 0, "Blob-transfer exit status with an unwritable blob store" + details)
+    check(re.fullmatch(r"E [^\n]*cannot store blob " + "ab" * 32 + r"\nok\n", out),
+          "expected one E line that names the blob, then ok" + details)
+
+
 @test("a fileattr.xml with an old server's watch nodes checks out writable and commits")
 def t_old_watch_data_ignored(r):
     r.import_tree("m", {"w.txt": "watched\n"})
@@ -1475,6 +2148,41 @@ def t_history_unwritable(r):
     check("cannot write to history file" in out,
           "no warning about the history file")
 
+@test("tag, rtag and update -r work with a read-only CVSROOT/val-tags and do not write it")
+def t_val_tags_not_written(r):
+    import stat
+    r.import_tree("m", {"a.txt": "one" + chr(10)})
+    wc = r.checkout("m")
+    vt = os.path.join(r.repo, "CVSROOT", "val-tags")
+    if os.path.isfile(vt):
+        os.chmod(vt, stat.S_IREAD | stat.S_IWRITE)
+    write(vt, "LEGACY y\n")
+    os.chmod(vt, stat.S_IREAD)
+    try:
+        tag_result = r.cvs(["tag", "T1"], cwd=wc, expect_ok=False)
+        rtag_result = r.cvs(["rtag", "R1", "m"], expect_ok=False)
+        write(os.path.join(wc, "a.txt"), "one\ntwo\n")
+        r.cvs(["commit", "-m", "second"], cwd=wc)
+        update_result = r.cvs(["update", "-r", "T1"], cwd=wc, expect_ok=False)
+    finally:
+        os.chmod(vt, stat.S_IREAD | stat.S_IWRITE)
+
+    for cmd, (rc, out) in (("tag", tag_result), ("rtag", rtag_result),
+                           ("update", update_result)):
+        check_eq(rc, 0, "%s failed with a read-only val-tags file:\n%s" % (cmd, out))
+        check("val-tags" not in out, "%s mentioned val-tags:\n%s" % (cmd, out))
+    check_eq(read(vt), "LEGACY y\n", "val-tags content")
+    check_eq(read(os.path.join(wc, "a.txt")), "one" + chr(10), "content at T1")
+    _, out = r.cvs(["status", "a.txt"], cwd=wc)
+    check(re.search(r"Sticky Tag:\s+T1 \(revision: 1\.1\.1\.1\)", out) is not None
+          and "Status: Up-to-date" in out,
+          "a.txt is not up to date at T1 after update -r T1:\n" + out)
+
+    _, out = r.cvs(["log", "a.txt"], cwd=wc)
+    for tag in ("T1", "R1"):
+        m = re.search(r"^\t%s:\s*(\S+)$" % tag, out, re.M)
+        check(m is not None, "%s missing from symbolic names:\n%s" % (tag, out))
+
 @test("a modules line ending in a separator parses (line2argv bounds)")
 def t_modules_trailing_separator(r):
     # line2argv is what parses CVSROOT/modules (modules.cpp).  Its old
@@ -1574,6 +2282,206 @@ def t_import_kB_blob_failure(r):
     wc = r.checkout("mf")
     check_eq(open(os.path.join(wc, "b.dat"), "rb").read(), payload,
              "re-imported b.dat content")
+
+@test("a -kB checkout fails with an error when the blob is missing, empty or cut")
+def t_blob_pull_failure_reported(r):
+    payload = b"".join(hashlib.sha256(struct.pack("<I", i)).digest() for i in range(2048))
+    imp = os.path.join(r.root, "imppull")
+    os.makedirs(imp)
+    with open(os.path.join(imp, "b.dat"), "wb") as f:
+        f.write(payload)
+    r.cvs(["import", "-kB", "-m", "i", "mp", "VENDOR", "REL0"], cwd=imp)
+
+    blobs = os.path.join(r.repo, "blobs")
+    files = [os.path.join(d, n) for d, _, names in os.walk(blobs) for n in names
+             if os.path.isfile(os.path.join(d, n))]
+    if not check_eq(len(files), 1, "blob files after the import"):
+        return
+    blob = files[0]
+    with open(blob, "rb") as f:
+        good = f.read()
+
+    def co(name, expect_ok):
+        wc = os.path.join(r.root, name)
+        os.makedirs(wc)
+        rc, out = r.cvs(["checkout", "mp"], cwd=wc, expect_ok=expect_ok)
+        return rc, out, os.path.join(wc, "mp", "b.dat")
+
+    rc, out, path = co("ok0", True)
+    with open(path, "rb") as f:
+        check(f.read() == payload, "initial checkout of b.dat differs from the payload")
+
+    def put(data):
+        import stat
+        if os.path.exists(blob):
+            os.chmod(blob, stat.S_IREAD | stat.S_IWRITE)
+        if data is None:
+            os.remove(blob)
+        else:
+            with open(blob, "wb") as f:
+                f.write(data)
+
+    for name, data in (("missing", None), ("empty", bytes()),
+                       ("header", good[:4]), ("half", good[:len(good) // 2])):
+        put(data)
+        rc, out, path = co("bad_" + name, False)
+        check_eq(rc, 1, "status of a checkout with a " + name + " blob (output:" + chr(10) + out + ")")
+        check(re.search(r"received .* signal", out) is None, "the checkout with a " + name + " blob was stopped by a signal:" + chr(10) + out)
+        check("cannot read blob " + os.path.basename(blob) in out, "no blob error with the hash for a " + name + " blob:" + chr(10) + out)
+        check("internal error" not in out, "internal error in the output for a " + name + " blob:" + chr(10) + out)
+        check(not os.path.exists(path), "checkout with a " + name + " blob made b.dat")
+
+    put(good)
+    rc, out, path = co("ok1", True)
+    with open(path, "rb") as f:
+        check(f.read() == payload, "checkout of b.dat after restoring the blob differs from the payload")
+
+@test("an update of a locally modified -kB file fails and keeps the local file when the new blob is missing")
+def t_blob_pull_failure_in_merge(r):
+    import stat
+
+    payload = b"".join(hashlib.sha256(struct.pack("<I", i)).digest() for i in range(2048))
+    imp = os.path.join(r.root, "impmerge")
+    os.makedirs(imp)
+    with open(os.path.join(imp, "b.dat"), "wb") as f:
+        f.write(payload)
+    r.cvs(["import", "-kB", "-m", "i", "mm", "VENDOR", "REL0"], cwd=imp)
+
+    def checkout(name):
+        root = os.path.join(r.root, name)
+        os.makedirs(root)
+        r.cvs(["checkout", "mm"], cwd=root)
+        return os.path.join(root, "mm")
+
+    wc1 = checkout("wc1")
+    wc2 = checkout("wc2")
+    blobs = os.path.join(r.repo, "blobs")
+
+    def blob_files():
+        return {os.path.join(d, n) for d, _, names in os.walk(blobs) for n in names
+                if os.path.isfile(os.path.join(d, n))}
+
+    before = blob_files()
+    with open(os.path.join(wc2, "b.dat"), "wb") as f:
+        f.write(bytes([payload[0] ^ 1]) + payload[1:])
+    r.cvs(["commit", "-m", "second"], cwd=wc2)
+    added = blob_files() - before
+    if not check_eq(len(added), 1, "new blob files after the commit"):
+        return
+    blob = added.pop()
+    os.chmod(blob, stat.S_IREAD | stat.S_IWRITE)
+    os.remove(blob)
+
+    local = payload[:-1] + bytes([payload[-1] ^ 1])
+    path = os.path.join(wc1, "b.dat")
+    with open(path, "wb") as f:
+        f.write(local)
+    rc, out = r.cvs(["update"], cwd=wc1, expect_ok=False)
+    check_eq(rc, 1, "status of an update with a missing blob (output:" + chr(10) + out + ")")
+    check(re.search(r"received .* signal", out) is None, "the update with a missing blob was stopped by a signal:" + chr(10) + out)
+    check("cannot read blob" in out, "no blob error during update:" + chr(10) + out)
+    check("from repository is now in" not in out, "update reported a failed checkout as successful:" + chr(10) + out)
+    with open(path, "rb") as f:
+        check(f.read() == local, "failed update changed the local b.dat")
+
+@test("update -j of a -kB file added on a branch fails with status 1 when its blob is missing")
+def t_blob_pull_failure_in_join(r):
+    import stat
+
+    r.import_tree("m", {"a.txt": "one\n"})
+    branch = r.checkout("m")
+    r.cvs(["tag", "-b", "B"], cwd=branch)
+    r.cvs(["update", "-r", "B"], cwd=branch)
+    payload = b"".join(hashlib.sha256(struct.pack("<I", i)).digest() for i in range(2048))
+    with open(os.path.join(branch, "b.dat"), "wb") as f:
+        f.write(payload)
+    r.cvs(["add", "-kB", "b.dat"], cwd=branch)
+    blobs = os.path.join(r.repo, "blobs")
+
+    def blob_files():
+        return {os.path.join(d, n) for d, _, names in os.walk(blobs) for n in names
+                if os.path.isfile(os.path.join(d, n))}
+
+    before = blob_files()
+    r.cvs(["commit", "-m", "add b.dat on B"], cwd=branch)
+    added = blob_files() - before
+    if not check(added, "no new blob files after the branch commit"):
+        return
+    for blob in added:
+        os.chmod(blob, stat.S_IREAD | stat.S_IWRITE)
+        os.remove(blob)
+
+    trunk = _join_wc(r, "trunk")
+    rc, out = r.cvs(["-f", "update", "-j", "B"], cwd=trunk, expect_ok=False)
+    check_eq(rc, 1, "status of update -j B with a missing blob:\n" + out)
+    check(re.search(r"received .* signal", out) is None, "update -j B caught a signal:\n" + out)
+    check("cannot read blob" in out, "no blob error during update -j B:\n" + out)
+    check("could not check out b.dat" in out, "no checkout error for b.dat:\n" + out)
+    check("U b.dat" not in out.splitlines(), "update -j B reported success for b.dat:\n" + out)
+
+    path = os.path.join(trunk, "c.dat")
+    original = b"trunk" + payload
+    with open(path, "wb") as f:
+        f.write(original)
+    r.cvs(["add", "-kB", "c.dat"], cwd=trunk)
+    r.cvs(["commit", "-m", "add c.dat on trunk", "c.dat"], cwd=trunk)
+    r.cvs(["tag", "-b", "B", "c.dat"], cwd=trunk)
+    r.cvs(["update", "-r", "B", "c.dat"], cwd=branch)
+    with open(os.path.join(branch, "c.dat"), "wb") as f:
+        f.write(b"branch" + payload)
+    before = blob_files()
+    r.cvs(["commit", "-m", "change c.dat on B", "c.dat"], cwd=branch)
+    added = blob_files() - before
+    if not check(added, "no new blob files after changing c.dat on B"):
+        return
+    for blob in added:
+        os.chmod(blob, stat.S_IREAD | stat.S_IWRITE)
+        os.remove(blob)
+
+    rc, out = r.cvs(["-f", "update", "-j", "B", "c.dat"], cwd=trunk, expect_ok=False)
+    check_eq(rc, 1, "status of update -j B with a missing blob for c.dat:\n" + out)
+    check(re.search(r"received .* signal", out) is None, "update -j B caught a signal for c.dat:\n" + out)
+    check("cannot read blob" in out, "no blob error during update -j B for c.dat:\n" + out)
+    check(re.search(r"could not merge revision .* of c\.dat$", out, re.M) is not None,
+          "no merge error for c.dat:\n" + out)
+    check("U c.dat" not in out.splitlines(), "update -j B reported success for c.dat:\n" + out)
+    with open(path, "rb") as f:
+        check(f.read() == original, "failed join changed the trunk c.dat")
+
+
+@test("add of a removed -kB file fails with status 1 when its blob is missing")
+def t_blob_pull_failure_in_resurrection(r):
+    import stat
+
+    payload = b"".join(hashlib.sha256(struct.pack("<I", i)).digest() for i in range(2048))
+    imp = os.path.join(r.root, "impadd")
+    os.makedirs(imp)
+    with open(os.path.join(imp, "b.dat"), "wb") as f:
+        f.write(payload)
+    r.cvs(["import", "-kB", "-m", "i", "m", "VENDOR", "REL0"], cwd=imp)
+    wc = r.checkout("m")
+    with open(os.path.join(wc, "b.dat"), "wb") as f:
+        f.write(bytes([payload[0] ^ 1]) + payload[1:])
+    r.cvs(["commit", "-m", "second"], cwd=wc)
+    r.cvs(["remove", "-f", "b.dat"], cwd=wc)
+    r.cvs(["commit", "-m", "remove b.dat"], cwd=wc)
+
+    blobs = os.path.join(r.repo, "blobs")
+    files = [os.path.join(d, n) for d, _, names in os.walk(blobs) for n in names
+             if os.path.isfile(os.path.join(d, n))]
+    if not check(files, "no blob files after removing b.dat"):
+        return
+    for blob in files:
+        os.chmod(blob, stat.S_IREAD | stat.S_IWRITE)
+        os.remove(blob)
+
+    rc, out = r.cvs(["-f", "add", "b.dat"], cwd=wc, expect_ok=False)
+    check_eq(rc, 1, "status of add with a missing blob:\n" + out)
+    check(re.search(r"received .* signal", out) is None, "add caught a signal:\n" + out)
+    check("cannot read blob" in out, "no blob error during add:\n" + out)
+    check("could not check out b.dat" in out, "no checkout error for b.dat:\n" + out)
+    check("resurrected" not in out, "add reported b.dat as resurrected:\n" + out)
+
 
 # The blob store lives inside the repository root as <root>/blobs; CVS must
 # not treat it as a module directory.  A subdirectory called blobs further

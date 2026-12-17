@@ -25,7 +25,7 @@
 │   ├── triggers          trigger plugin list
 │   ├── checkoutlist      extra admin files to keep checked out
 │   ├── history           the history log
-│   └── val-tags          cache of known-valid tags
+│   └── val-tags          cvs init still creates this file for older binaries. This version does not read or write it.
 │
 ├── blobs/                             <- content-addressed store (CAFS)
 │   ├── 00/

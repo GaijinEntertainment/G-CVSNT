@@ -594,8 +594,7 @@ static int admin_fileproc (void *callerdat, struct file_info *finfo)
     }
     if (admin_data->desc != NULL)
     {
-	xfree (rcs->desc);
-	rcs->desc = xstrdup (admin_data->desc);
+	RCS_setdesc (rcs, admin_data->desc);
     }
     if (admin_data->kflag != NULL)
     {

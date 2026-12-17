@@ -631,17 +631,18 @@ same name already exists in the repository.");
 			}
 			else
 			{
-				if (!quiet)
+				// Perform resurrection
+				finfo.rcs = vers->srcfile;
+				fileattr_startdir(finfo.repository);
+				if (checkout_file(&finfo,vers,0,0,1,1,0,NULL,NULL) != 0)
+					err++;
+				else if (!quiet)
 				{
 					if (vers->tag)
 						error (0, 0, "%s, version %s, resurrected on branch '%s'", fn_root(finfo.fullname), vers->vn_rcs, vers->tag);
 					else
 						error (0, 0, "%s, version %s, resurrected", fn_root(finfo.fullname), vers->vn_rcs);
 				}
-				// Perform resurrection
-				finfo.rcs = vers->srcfile;
-				fileattr_startdir(finfo.repository);
-				checkout_file(&finfo,vers,0,0,1,1,0,NULL,NULL);
 				fileattr_free();
 				finfo.rcs = NULL;
 			}

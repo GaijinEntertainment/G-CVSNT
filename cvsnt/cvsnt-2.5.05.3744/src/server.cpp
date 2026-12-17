@@ -1711,13 +1711,12 @@ static void serve_blob (char *arg)
   }
 
   size_t sizeLeft = size;
-  const bool exists = caddressed_fs::exists(caddressed_fs::get_default_ctx(), arg);
   caddressed_fs::PushData *pd = caddressed_fs::start_push(caddressed_fs::get_default_ctx(), arg);
   while (sizeLeft>0)
   {
     int nread;
     char *data;
-    if (buf_read_data (buf_from_net, sizeLeft, &data, &nread) != 0)
+    if (buf_read_data (buf_from_net, sizeLeft < BUFFER_DATA_SIZE ? (int) sizeLeft : BUFFER_DATA_SIZE, &data, &nread) != 0)
     {
       error(0,0,"can't recieve data for <%s>", arg);
       caddressed_fs::destroy(pd);
@@ -1727,23 +1726,28 @@ static void serve_blob (char *arg)
       caddressed_fs::stream_push(pd, data, nread);
     sizeLeft -= nread;
   }
-
-  if (pd)
+  if (!pd)
   {
-	char actual_hash[64];
-    auto res = caddressed_fs::finish(pd, actual_hash);
-    if (caddressed_fs::is_ok(res))
-      return;
-    if (res == caddressed_fs::PushResult::WRONG_HASH)
-    {
-      char hash1Z[65];memcpy(hash1Z, arg, 64); hash1Z[64]=0;
-      char hash2Z[65];memcpy(hash2Z, actual_hash, 64); hash2Z[64]=0;
-      error(1,0, "received hash %s, actual = %s.", hash1Z, hash2Z);
-    }
-    if (res == caddressed_fs::PushResult::IO_ERROR)
-      error(1,0,"io failed <%s>", arg);
-    error(1,0, "other error for %s", arg);
+    static bool warned = false;
+    if (!warned)
+      error(0, 0, "cannot store blob %s", arg);
+    warned = true;
+    return;
   }
+
+  char actual_hash[64];
+  auto res = caddressed_fs::finish(pd, actual_hash);
+  if (caddressed_fs::is_ok(res))
+    return;
+  if (res == caddressed_fs::PushResult::WRONG_HASH)
+  {
+    char hash1Z[65];memcpy(hash1Z, arg, 64); hash1Z[64]=0;
+    char hash2Z[65];memcpy(hash2Z, actual_hash, 64); hash2Z[64]=0;
+    error(1,0, "received hash %s, actual = %s.", hash1Z, hash2Z);
+  }
+  if (res == caddressed_fs::PushResult::IO_ERROR)
+    error(1,0,"io failed <%s>", arg);
+  error(1,0, "other error for %s", arg);
 }
 
 static void serve_blob_ref (char *arg)

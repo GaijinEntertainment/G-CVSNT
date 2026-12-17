@@ -138,7 +138,7 @@ int RCS_checkout (RCSNode *rcs, const char *workfile, const char *rev, const cha
       rcsbuf_valfree(&rcs->rcsbuf, &log);
       if (free_rev)
         xfree (rev);
-      return 0;
+      return 1;
     }
   }
 

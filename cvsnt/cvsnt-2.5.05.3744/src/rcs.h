@@ -175,6 +175,8 @@ struct rcsnode
 	bool free_head; // true if head is alloced 
 	bool free_branch; // true if branch is alloced 
 	bool free_desc; // true if desc is alloced
+	bool free_symbols_data;
+	unsigned char raw_symbol_misses;
 	bool free_access; // true is access is alloced
 };
 
@@ -256,6 +258,7 @@ enum rcs_delta_op {RCS_ANNOTATE, RCS_FETCH};
 RCSNode *RCS_parse (const char *file, const char *repos);
 RCSNode *RCS_parsercsfile (char *rcsfile);
 void RCS_fully_parse (RCSNode *);
+void RCS_setdesc (RCSNode *rcs, const char *desc);
 extern int RCS_setattic (RCSNode *rcs);
 
 enum

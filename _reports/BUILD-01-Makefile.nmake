@@ -327,7 +327,7 @@ $(BIN)\cvstools.dll: dirs $(GEN)\cvstools\trigger_h.h $(BIN)\cvsapi.dll $(LIBD)\
 # --------------------------------------------------------------------------- cvs.exe
 CVSNT_SRC = \
 	"$(S)\src\add.cpp" "$(S)\src\admin.cpp" "$(S)\src\annotate.cpp" \
-	"$(S)\src\blob_http_processor.cpp" "$(S)\src\blob_kv_processor.cpp" \
+	"$(S)\src\blob_kv_processor.cpp" \
 	"$(S)\src\blob_operations.cpp" "$(S)\src\buffer.cpp" "$(S)\src\chacl.cpp" \
 	"$(S)\src\checkin.cpp" "$(S)\src\checkout.cpp" "$(S)\src\chown.cpp" \
 	"$(S)\src\classify.cpp" "$(S)\src\client.cpp" "$(S)\src\commit.cpp" \
