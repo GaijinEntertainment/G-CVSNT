@@ -351,6 +351,17 @@ static RCSNode *RCS_parsercsfile_i (const char *rcsfile)
 }
 
 
+static void release_symbols_data (RCSNode *rcs)
+{
+	if (rcs->free_symbols_data)
+	{
+		xfree (rcs->symbols_data);
+		rcs->free_symbols_data = false;
+	}
+	else
+		rcsbuf_valfree(&rcs->rcsbuf,&rcs->symbols_data);
+}
+
 /* Do the real work of parsing an RCS file.
 
    On error, die with a fatal error; if it returns at all it was successful.
@@ -472,6 +483,8 @@ void RCS_reparsercsfile (RCSNode *rdata)
 
 	if (STREQ (RCSSYMBOLS, key))
 	{
+	    if (rdata->symbols_data != NULL)
+		release_symbols_data (rdata);
 	    if (value != NULL)
 		 rcsbuf_valcopy (&rdata->symbols_data, &rdata->rcsbuf, value, 0, (size_t *) NULL, false);
 	    continue;
@@ -783,7 +796,7 @@ static void free_rcsnode_contents (RCSNode *rnode)
     dellist (&rnode->versions);
     if (rnode->symbols != (List *) NULL)
 		dellist (&rnode->symbols);
-	rcsbuf_valfree(&rnode->rcsbuf,&rnode->symbols_data);
+	release_symbols_data (rnode);
 	rcsbuf_valfree(&rnode->rcsbuf,&rnode->properties_data);
 	rcsbuf_valfree(&rnode->rcsbuf,&rnode->expand);
 	if(rnode->free_head)
@@ -3220,8 +3233,7 @@ List *RCS_symbols(RCSNode *rcs)
     if (rcs->symbols_data) {
 	rcs->symbols = getlist ();
 	do_symbols (rcs->symbols, rcs->symbols_data);
-	rcsbuf_valfree(&rcs->rcsbuf,&rcs->symbols_data);
-	rcs->symbols_data = NULL;
+	release_symbols_data (rcs);
     }
 
     return rcs->symbols;
@@ -3240,6 +3252,21 @@ List *RCS_properties(RCSNode *rcs)
     }
 
     return rcs->properties;
+}
+
+static bool raw_symbols_may_have (const char *data, const char *tag)
+{
+    size_t len = strlen (tag);
+
+    for (const char *cp = strchr (data, ':'); cp; cp = strchr (cp + 1, ':'))
+    {
+	if ((size_t) (cp - data) < len)
+	    continue;
+	const char *start = cp - len;
+	if ((start == data || whitespace (start[-1])) && fnncmp (start, tag, len) == 0)
+	    return true;
+    }
+    return false;
 }
 
 /*
@@ -3305,6 +3332,15 @@ static char *translate_symtag (RCSNode *rcs, const char *tag)
 				}
 			oldvers = vers;
 		}
+		return NULL;
+	}
+
+	const unsigned char raw_symbol_miss_limit = 8;
+	if (rcs->symbols == NULL && rcs->symbols_data != NULL
+		&& rcs->raw_symbol_misses < raw_symbol_miss_limit
+		&& !raw_symbols_may_have (rcs->symbols_data, tag))
+	{
+		rcs->raw_symbol_misses++;
 		return NULL;
 	}
 
@@ -4852,6 +4888,18 @@ RCS_settag (RCSNode *rcs, const char *tag, const char *rev, const char *date)
     /* At this point rcs->symbol_data may not have been parsed.
        Calling RCS_symbols will force it to be parsed into a list
        which we can easily manipulate.  */
+    if (rcs->symbols == NULL && rcs->symbols_data != NULL && rev != NULL
+	&& !rcs->free_symbols_data && !raw_symbols_may_have (rcs->symbols_data, tag))
+    {
+	size_t oldlen = strlen (rcs->symbols_data);
+	char *data = (char*)xmalloc (strlen (tag) + strlen (rev) + oldlen + 4);
+	sprintf (data, "%s:%s%s%s", tag, rev, oldlen ? "\n\t" : "", rcs->symbols_data);
+	release_symbols_data (rcs);
+	rcs->symbols_data = data;
+	rcs->free_symbols_data = true;
+	return 0;
+    }
+
     symbols = RCS_symbols (rcs);
     if (symbols == NULL)
     {
