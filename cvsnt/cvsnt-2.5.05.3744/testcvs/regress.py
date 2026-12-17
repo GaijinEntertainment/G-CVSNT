@@ -1318,6 +1318,90 @@ def t_blob_upload_fallback(r):
                 check_eq(f.read(), data, name + " content after local checkout")
 
 
+_BUSY_FILE_NAME = "an update that cannot remove a busy -kB file keeps its old revision in CVS/Entries"
+if sys.platform == "win32":
+    _busy_file_mark = xfail(_BUSY_FILE_NAME, "the client writes the new revision to CVS/Entries when it cannot remove the file")
+else:
+    _busy_file_mark = test(_BUSY_FILE_NAME)
+
+
+@_busy_file_mark
+def t_blob_update_busy_file(r):
+    if sys.platform != "win32":
+        print("          (skipped: an open file can be removed on this system)")
+        return
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = thread = None
+    try:
+        payload1 = bytes(range(256))
+        payload2 = b"B" * 300 + payload1
+        imp = os.path.join(r.root, "impblobs")
+        os.makedirs(imp)
+        with open(os.path.join(imp, "busy.dat"), "wb") as f:
+            f.write(payload1)
+        r.cvs(["import", "-kB", "-n", "-m", "i", "mk"], cwd=imp)
+
+        wc = r.checkout("mk")
+        path = os.path.join(wc, "busy.dat")
+        wc2root = os.path.join(r.root, "wc2")
+        os.makedirs(wc2root)
+        r.cvs(["checkout", "mk"], cwd=wc2root)
+        wc2 = os.path.join(wc2root, "mk")
+        with open(os.path.join(wc2, "busy.dat"), "wb") as f:
+            f.write(payload2)
+        r.cvs(["commit", "-m", "second", "busy.dat"], cwd=wc2)
+
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        s.settimeout(0.2)
+        port = s.getsockname()[1]
+        connections = 0
+
+        def accept_connections():
+            nonlocal connections
+            while True:
+                try:
+                    conn, _ = s.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                connections += 1
+                conn.close()
+
+        thread = threading.Thread(target=accept_connections, daemon=True)
+        thread.start()
+
+        env = {"CVS_BLOBS_URL": "127.0.0.1@%d" % port, "CVS_BLOB_DOWNLOAD_THREADS": "4", "CVS_ENCRYPT_BLOBS": "OFF"}
+        shim = PserverShim(r.repo.replace(os.sep, "/"))
+        with open(path, "rb"):
+            rc, out = run(["-f", "-d", shim.root(), "update"], cwd=wc, expect_ok=False, env=env)
+    finally:
+        try:
+            if shim is not None:
+                run(["-f", "-d", shim.root(), "logout"], cwd=r.wc, expect_ok=False, env=env)
+                shim.close()
+        finally:
+            master.close()
+            if s is not None:
+                s.close()
+            if thread is not None:
+                thread.join()
+
+    check_eq(rc, 1, "status of an update with a busy file:\n" + out)
+    check_eq(connections, 0, "the client asked the blob endpoint for a file that it could not replace")
+    check("1 binary file(s) were not transferred" in out, "no summary line for busy.dat:\n" + out)
+    check(any("cannot replace" in line and "busy.dat" in line for line in out.splitlines()), "update did not name busy.dat:\n" + out)
+    entry = entries_of(wc).get("busy.dat", "")
+    check(entry.startswith("/busy.dat/1.1/"), "wrong CVS/Entries revision for busy.dat: " + entry)
+    with open(path, "rb") as f:
+        check_eq(f.read(), payload1, "busy.dat content after update")
+
+
 class _HoldingShim(PserverShim):
     def __init__(self, repo, release):
         self.release = release
