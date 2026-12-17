@@ -23,6 +23,8 @@ int No_Difference (struct file_info *finfo, Vers_TS *vers, int force_nodiff, int
     char *ts, *options;
     int retcode = 0;
 
+	if (vers->srcfile != NULL)
+		RCS_versions (vers->srcfile);
 	if(!force_nodiff)
 	{
 		/* If ts_user is "Is-modified", we can only conclude the files are

@@ -262,7 +262,7 @@ static int status_fileproc (void *callerdat, struct file_info *finfo)
 	{
 		RCSVers *v;
 		
-		node=findnode(vers->srcfile->versions,vers->vn_rcs);
+		node=RCS_findversion (vers->srcfile, vers->vn_rcs);
 		if(node)
 		{
 			v=(RCSVers*)node->data;

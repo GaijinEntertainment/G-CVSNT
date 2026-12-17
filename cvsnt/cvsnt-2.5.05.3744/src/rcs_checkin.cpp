@@ -149,7 +149,7 @@ int RCS_checkout (RCSNode *rcs, const char *workfile, const char *rev, const cha
   	RCSVers *vers;
   	Node *info;
 
-  	vp = findnode (rcs->versions, rev == NULL ? rcs->head : rev);
+  	vp = RCS_findversion (rcs, rev == NULL ? rcs->head : rev);
   	if (vp == NULL)
   		error (1, 0, "internal error: no revision information for %s",
   		rev == NULL ? rcs->head : rev);
@@ -189,7 +189,7 @@ int RCS_checkout (RCSNode *rcs, const char *workfile, const char *rev, const cha
 		/* Don't fetch the delta node again if we already have it. */
 		if (vp == NULL)
 		{
-			vp = findnode (rcs->versions, rev == NULL ? rcs->head : rev);
+			vp = RCS_findversion (rcs, rev == NULL ? rcs->head : rev);
 			if (vp == NULL)
 			error (1, 0, "internal error: no revision information for %s",
 				rev == NULL ? rcs->head : rev);
@@ -849,7 +849,7 @@ int RCS_checkin (RCSNode *rcs, const char *workfile, const char *message, const 
 		}
 	}
 
-	nodep = findnode (rcs->versions, tip);
+	nodep = RCS_findversion (rcs, tip);
 	if(!nodep && rcs->head)
 	{
 		error(0,0,"Branch tip missing.  Internal consistency error.");
@@ -909,7 +909,7 @@ int RCS_checkin (RCSNode *rcs, const char *workfile, const char *message, const 
 		nodep->delproc = rcsvers_delproc;
 		nodep->data = (char *) delta;
 		nodep->key = xstrdup(rcs->head);
-		(void) addnode (rcs->versions, nodep);
+		(void) addnode (RCS_versions (rcs), nodep);
 
 		bufsize = 0;
 		get_file (workfile, workfile,
@@ -953,10 +953,6 @@ int RCS_checkin (RCSNode *rcs, const char *workfile, const char *message, const 
 		RCS_putadmin (rcs, fout);
 		RCS_putdtree (rcs, rcs->head, fout);
 		RCS_putdesc (rcs, fout);
-		/* CVS_FTELL counts buffered bytes: delta_pos is exact unflushed.  */
-		rcs->delta_pos = CVS_FTELL (fout);
-		if (rcs->delta_pos == -1)
-			error (1, errno, "cannot ftell for %s", fn_root(rcs->path));
 		putdeltatext (fout, dtext, (kf.flags & (KFLAG_BINARY_DELTA|KFLAG_COMPRESS_DELTA)) == KFLAG_COMPRESS_DELTA);
 
 		if (commitpt != NULL && commitpt->text != NULL)
@@ -1335,15 +1331,15 @@ int RCS_checkin (RCSNode *rcs, const char *workfile, const char *message, const 
 	}
     }
 
-    /* Add DELTA to RCS->VERSIONS. */
-    if (rcs->versions == NULL)
-	rcs->versions = getlist();
+    /* Add DELTA to RCS->VERSIONS_. */
+    if (RCS_versions (rcs) == NULL)
+	rcs->versions_ = getlist();
     nodep = getnode();
     nodep->type = RCSVERS;
     nodep->delproc = rcsvers_delproc;
     nodep->data = (char *) delta;
     nodep->key = delta->version;
-    (void) addnode (rcs->versions, nodep);
+    (void) addnode (RCS_versions (rcs), nodep);
 
     /* Write the new RCS file, inserting the new delta at COMMITPT. */
     if (!checkin_quiet)
@@ -1508,12 +1504,12 @@ int RCS_cmp_file (RCSNode *rcs, const char *rev, const char *options, const char
 
     Node *n = NULL;
     if(rev)
-      n = findnode(rcs->versions,rev);
+      n = RCS_findversion (rcs, rev);
     else
     {
       rev = RCS_head(rcs);
       if(rev)
-      	n = findnode(rcs->versions,rev);
+      	n = RCS_findversion (rcs, rev);
       xfree(rev);
     }
 
@@ -1766,7 +1762,7 @@ int RCS_delete_revs (RCSNode *rcs, char *tag1, char *tag2, int inclusive)
     if (tag1 != NULL)
     {
 	rev1 = RCS_gettag (rcs, tag1, 1, NULL);
-	if (rev1 == NULL || (nodep = findnode (rcs->versions, rev1)) == NULL)
+	if (rev1 == NULL || (nodep = RCS_findversion (rcs, rev1)) == NULL)
 	{
 	    error (0, 0, "%s: Revision %s doesn't exist.", fn_root(rcs->path), tag1);
 	    goto delrev_done;
@@ -1775,7 +1771,7 @@ int RCS_delete_revs (RCSNode *rcs, char *tag1, char *tag2, int inclusive)
     if (tag2 != NULL)
     {
 	rev2 = RCS_gettag (rcs, tag2, 1, NULL);
-	if (rev2 == NULL || (nodep = findnode (rcs->versions, rev2)) == NULL)
+	if (rev2 == NULL || (nodep = RCS_findversion (rcs, rev2)) == NULL)
 	{
 	    error (0, 0, "%s: Revision %s doesn't exist.", fn_root(rcs->path), tag2);
 	    goto delrev_done;
@@ -1893,12 +1889,12 @@ int RCS_delete_revs (RCSNode *rcs, char *tag1, char *tag2, int inclusive)
     else if (! STREQ (rev1, branchpoint))
     {
 	/* Walk deltas from BRANCHPOINT on, looking for REV1. */
-	nodep = findnode (rcs->versions, branchpoint);
+	nodep = RCS_findversion (rcs, branchpoint);
 	revp = (RCSVers *) nodep->data;
 	while (revp->next != NULL && ! STREQ (revp->next, rev1))
 	{
 	    revp = (RCSVers *) nodep->data;
-	    nodep = findnode (rcs->versions, revp->next);
+	    nodep = RCS_findversion (rcs, revp->next);
 	}
 	if (revp->next == NULL)
 	{
@@ -1910,14 +1906,14 @@ int RCS_delete_revs (RCSNode *rcs, char *tag1, char *tag2, int inclusive)
 	else
 	{
 	    before = rev1;
-	    nodep = findnode (rcs->versions, before);
+	    nodep = RCS_findversion (rcs, before);
 	    rev1 = xstrdup (((RCSVers *)nodep->data)->next);
 	}
     }
     else if (!rev1_inclusive)
     {
 	before = rev1;
-	nodep = findnode (rcs->versions, before);
+	nodep = RCS_findversion (rcs, before);
 	rev1 = xstrdup (((RCSVers *)nodep->data)->next);
     }
     else if (numdots (branchpoint) > 1)
@@ -1940,7 +1936,7 @@ int RCS_delete_revs (RCSNode *rcs, char *tag1, char *tag2, int inclusive)
     found = 0;
     while (!found && next != NULL)
     {
-	nodep = findnode (rcs->versions, next);
+	nodep = RCS_findversion (rcs, next);
 	revp = (RCSVers *) nodep->data;
 
 	if (rev2 != NULL)
@@ -2117,7 +2113,7 @@ int RCS_delete_revs (RCSNode *rcs, char *tag1, char *tag2, int inclusive)
 	}
 
 	/* Save the new change text in after's delta node. */
-	nodep = findnode (rcs->versions, after);
+	nodep = RCS_findversion (rcs, after);
 	revp = (RCSVers *) nodep->data;
 
 	assert (revp->text == NULL);
@@ -2145,7 +2141,7 @@ int RCS_delete_revs (RCSNode *rcs, char *tag1, char *tag2, int inclusive)
 	 next != NULL && (after == NULL || ! STREQ (next, after));
 	 next = revp->next)
     {
-	nodep = findnode (rcs->versions, next);
+	nodep = RCS_findversion (rcs, next);
 	revp = (RCSVers *) nodep->data;
 	revp->outdated = 1;
     }
@@ -2169,7 +2165,7 @@ int RCS_delete_revs (RCSNode *rcs, char *tag1, char *tag2, int inclusive)
 	    ;
 	else if (STREQ (rev1, branchpoint))
 	{
-	    nodep = findnode (rcs->versions, before);
+	    nodep = RCS_findversion (rcs, before);
 	    revp = (RCSVers *) nodep->data;
 	    nodep = revp->branches->list->next;
 	    while (nodep != revp->branches->list &&
@@ -2186,7 +2182,7 @@ int RCS_delete_revs (RCSNode *rcs, char *tag1, char *tag2, int inclusive)
 	}
 	else
 	{
-	    nodep = findnode (rcs->versions, before);
+	    nodep = RCS_findversion (rcs, before);
 	    beforep = (RCSVers *) nodep->data;
 		if(beforep->next_alloc)
 			xfree (beforep->next);
