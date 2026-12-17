@@ -138,6 +138,11 @@ class PserverShim:
             p.stdin.close()
 
         threading.Thread(target=to_server, daemon=True).start()
+        self._pump(p, conn)
+        p.wait()
+        conn.close()
+
+    def _pump(self, p, conn):
         try:
             while True:
                 data = p.stdout.read1(65536)
@@ -146,8 +151,6 @@ class PserverShim:
                 conn.sendall(data)
         except OSError:
             p.kill()
-        p.wait()
-        conn.close()
 
 
 def write(path, text):
@@ -1313,6 +1316,106 @@ def t_blob_upload_fallback(r):
         if check(os.path.isfile(path), name + " missing from local checkout"):
             with open(path, "rb") as f:
                 check_eq(f.read(), data, name + " content after local checkout")
+
+
+class _HoldingShim(PserverShim):
+    def __init__(self, repo, release):
+        self.release = release
+        self.released_before_cut = False
+        super().__init__(repo)
+
+    def _pump(self, p, conn):
+        def cut_connection():
+            self.released_before_cut = self.release.wait(60)
+            with contextlib.suppress(OSError):
+                conn.shutdown(socket.SHUT_RDWR)
+            conn.close()
+
+        threading.Thread(target=cut_connection, daemon=True).start()
+        pending = b""
+        saw_blob = False
+        try:
+            while True:
+                data = p.stdout.read1(65536)
+                if not data:
+                    break
+                pending += data
+                if b"Blob-ref " in pending or b"Blob-ref-created " in pending:
+                    saw_blob = True
+                if saw_blob and pending.endswith(b"ok\n"):
+                    end = len(pending) - 3
+                else:
+                    end = pending.rfind(b"\n") + 1
+                if end:
+                    conn.sendall(pending[:end])
+                    pending = pending[end:]
+        except OSError:
+            while p.stdout.read1(65536):
+                pass
+
+
+_FATAL_EXIT_NAME = "a fatal error while blob workers wait ends with status 1, not a crash"
+_fatal_exit_mark = test(_FATAL_EXIT_NAME) if sys.platform == "win32" else xfail(
+    _FATAL_EXIT_NAME, "exit() runs the static destructors under the running blob workers")
+
+
+@_fatal_exit_mark
+def t_blob_fatal_exit_with_workers(r):
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = thread = None
+    connections = []
+    release = threading.Event()
+    try:
+        imp = os.path.join(r.root, "impblobs")
+        os.makedirs(imp)
+        for i in range(8):
+            with open(os.path.join(imp, "b%02d.dat" % i), "wb") as f:
+                f.write(bytes([i]) * 64 + bytes(range(256)))
+        r.cvs(["import", "-kB", "-m", "i", "mf", "VENDOR", "REL0"], cwd=imp)
+
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        s.settimeout(0.2)
+        port = s.getsockname()[1]
+
+        def accept_connections():
+            while True:
+                try:
+                    conn, _ = s.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                connections.append(conn)
+                if len(connections) == 1:
+                    release.set()
+
+        thread = threading.Thread(target=accept_connections, daemon=True)
+        thread.start()
+
+        env = {"CVS_BLOBS_URL": "127.0.0.1@%d" % port, "CVS_BLOB_DOWNLOAD_THREADS": "4", "CVS_ENCRYPT_BLOBS": "OFF"}
+        shim = _HoldingShim(r.repo.replace(os.sep, "/"), release)
+        rc, out = run(["-f", "-d", shim.root(), "checkout", "mf"], cwd=r.wc, expect_ok=False, env=env)
+    finally:
+        if shim is not None:
+            with contextlib.suppress(Exception):
+                run(["-f", "-d", shim.root(), "logout"], cwd=r.wc, expect_ok=False, env=env)
+            shim.close()
+        if s is not None:
+            s.close()
+        if thread is not None:
+            thread.join()
+        for conn in connections:
+            conn.close()
+        master.close()
+    check(shim.released_before_cut, "no blob worker connected before the checkout was cut:" + chr(10) + out)
+    check_eq(rc, 1, "status of a checkout cut while blob workers wait (output:" + chr(10) + out + ")")
+    check(re.search(r"end of file from server|reading from server", out) is not None, "missing server disconnect diagnostic (output:" + chr(10) + out + ")")
+    check("terminat" not in out, "checkout reported abnormal termination:" + chr(10) + out)
 
 
 @test("a fileattr.xml with an old server's watch nodes checks out writable and commits")
