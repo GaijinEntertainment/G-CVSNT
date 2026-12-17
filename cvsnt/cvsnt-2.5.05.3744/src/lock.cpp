@@ -254,7 +254,7 @@ static int lock_server_command(char *line, int line_len, const char *cmd, ...)
 static size_t do_lock_server(const char *object, const char *directory, const char *flags, int wait)
 {
 	char line[MAX_PATH*4],*p,*q, *ob = NULL;
-	int bWaited;
+	int waited_ms, delay_ms, next_message_ms;
 	size_t id;
 	unsigned helper;
 
@@ -280,7 +280,9 @@ static size_t do_lock_server(const char *object, const char *directory, const ch
 			directory="";
 	}
 
-	bWaited = 0;
+	waited_ms = 0;
+	delay_ms = 50;
+	next_message_ms = 0;
 	do
 	{
 		time_t now;
@@ -292,7 +294,7 @@ static size_t do_lock_server(const char *object, const char *directory, const ch
 		{
 		case 0:
 		case 3:
-			if(bWaited)
+			if(waited_ms)
 				error(0,0,"[%s] obtained lock in %s", tm, fn_root(object));
 			p=strchr(line,'(');
 			if(!p)
@@ -336,24 +338,26 @@ static size_t do_lock_server(const char *object, const char *directory, const ch
 				if(path)
 					*(path++)='\0';
 
-				if(!(bWaited%5)) // No need to keep going on about it..
+				if(waited_ms >= 39000)
+					error(1,0,"Failed to obtain lock on %s",fn_root(object));
+				if(waited_ms >= next_message_ms) // No need to keep going on about it..
 				{
-                    sleep(5);//increase amount of time waiting for obtain lock
+					next_message_ms += 5000;
 					if(host && *host)
 						error(0,0,"[%s] waiting for %s on %s's lock in %s", tm, owner, host, fn_root(path));
 					else
 						error(0,0,"[%s] waiting for %s's lock in %s", tm, owner, fn_root(path));
 				}
-				bWaited++;
-				if(bWaited==20)
-					error(1,0,"Failed to obtain lock on %s",fn_root(object));
 			}
 			break;
 		default:
 			error(1,0,"Unknown response from lock server: %s", line+4);
 		}
 		// Only get here in case 2 == WAIT
-		sleep(1);
+		usleep(delay_ms * 1000);
+		waited_ms += delay_ms;
+		if(delay_ms < 800)
+			delay_ms *= 2;
 	} while(1);
 	xfree(ob);
 	return 0;

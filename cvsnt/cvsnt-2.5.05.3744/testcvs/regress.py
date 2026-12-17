@@ -488,6 +488,73 @@ def t_sticky(r):
           "sticky tag not cleared by update -A:\n" + out)
 
 
+@test("a command that meets a held write lock says that it waits and goes on when the lock is free")
+def t_lock_wait_then_obtain(r):
+    r.import_tree("m", {"a.txt": "one" + chr(10)})
+    wc = r.checkout("m")
+    try:
+        if os.name == "nt":
+            s = socket.create_connection(("127.0.0.1", 2402), timeout=60)
+        else:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(60)
+            s.connect("/tmp/lockserver_addr.sock")
+    except (ConnectionRefusedError, FileNotFoundError):
+        print("          (skipped: no lock server on the default endpoint)")
+        return
+    _append_cvsroot(r, "config", "LockServer=127.0.0.1:2402" + chr(10) + "ReadLocks=yes" + chr(10))
+    root = r.repo.replace(os.sep, "/")
+    f = s.makefile("rwb", buffering=0)
+
+    def ask(text):
+        f.write((text + chr(10)).encode())
+        return f.readline().decode().strip()
+
+    f.readline()
+    check(ask("Client regress|%s|localhost" % root).startswith("000"),
+          "the lock server did not accept the client")
+    reply = ask("Lock Write|%s/m/a.txt,v" % root)
+    if not check(reply.startswith("000") and "(" in reply,
+                 "the lock server did not grant the write lock: " + reply):
+        f.close()
+        s.close()
+        return
+    lock_id = reply.split("(")[1].split(")")[0]
+
+    cmd = [CVS] + (["-L", LIBDIR] if LIBDIR else []) + ["-d", r.repo, "log", "a.txt"]
+    p = subprocess.Popen(cmd, cwd=wc, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, universal_newlines=True)
+    watchdog = threading.Timer(300, p.kill)
+    watchdog.start()
+    try:
+        lines = []
+        waits = 0
+        unlock_reply = ""
+        for line in p.stdout:
+            lines.append(line)
+            if "waiting for" in line:
+                waits += 1
+                if waits == 2:
+                    unlock_reply = ask("Unlock " + lock_id)
+        rc = p.wait()
+    finally:
+        watchdog.cancel()
+        f.close()
+        s.close()
+        if p.poll() is None:
+            p.kill()
+
+    out = "".join(lines)
+    check(waits >= 2, "wait messages before the lock was free: expected at least 2, got %d:" % waits + chr(10) + out)
+    check(unlock_reply.startswith("000"), "the lock server did not accept the unlock: " + unlock_reply)
+    check("obtained lock" in out, "no 'obtained lock' line:" + chr(10) + out)
+    check_eq(rc, 0, "status of the command that waited")
+    check("RCS file:" in out, "the log did not arrive after the wait:" + chr(10) + out)
+    order = [out.rfind("waiting for"), out.find("obtained lock"), out.find("RCS file:")]
+    check(-1 not in order and order == sorted(order),
+          "wait, obtain and log output are not in this order:" + chr(10) + out)
+
+
 @test("update -C reverts and leaves a .# backup")
 def t_update_C_backup(r):
     r.import_tree("m", {"a.txt": "one\n"})
