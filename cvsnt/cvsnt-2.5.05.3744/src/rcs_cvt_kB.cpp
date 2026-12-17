@@ -26,9 +26,6 @@ static void RCS_write_binary_rev_data_blob(const char *fn_context, char *&data, 
   data[len = blob_reference_size] = 0;
 }
 
-static bool RCS_read_binary_rev_data_direct(const char *fn, char **out_data, size_t *out_len, int *inout_data_allocated, bool packed);
-
-
 inline bool pull_at_once(const char* hash_hex_string, size_t &sz, char **decoded)
 {
   //this is for compatibility with old clients

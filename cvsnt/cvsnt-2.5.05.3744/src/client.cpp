@@ -5773,12 +5773,6 @@ bool send_blob_file(const char *filepath, const char* fileopen, char *hash_encod
   return finish_send_blob_file(filepath, fileopen, hash_encoded);
 }
 
-bool send_blob_file(const char *filepath, const char* fileopen, char *hash_encoded, bool blob_binary_compressed)
-{
-  bool was_sent;
-  return send_blob_file(filepath, fileopen, hash_encoded, blob_binary_compressed, was_sent);
-}
-
 static int send_blob_file_proc(Node *node, void *)
 {
   logfile_info *li = (logfile_info *)node->data;
