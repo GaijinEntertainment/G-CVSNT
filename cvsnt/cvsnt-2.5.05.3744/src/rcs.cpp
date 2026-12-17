@@ -1746,9 +1746,10 @@ static void rcsbuf_get_buffered (struct rcsbuffer *rcsbuf, char **datap, size_t 
 /*
  * process the symbols list of the rcs file
  */
-static void do_symbols ( List *list, char *val)
+static int parse_symbols (char *val, int (*proc) (Node *, void *), void *closure)
 {
-    Node *p;
+    Node symbol = {};
+    int err = 0;
     char *cp = val, *cp2;
     char *tag, *rev,*eol;
 	int in_string;
@@ -1800,12 +1801,37 @@ static void do_symbols ( List *list, char *val)
 	if (*cp != '\0')
 		*cp++ = '\0';
 
-	/* make a new node and add it to the list */
-	p = getnode ();
-	p->key = xstrdup (tag);
-	p->data = xstrdup (rev);
-	(void) addnode (list, p);
+	symbol.key = tag;
+	symbol.data = rev;
+	err += proc (&symbol, closure);
     }
+    return err;
+}
+
+static int add_symbol_proc (Node *symbol, void *closure)
+{
+    Node *p = getnode ();
+    p->key = xstrdup (symbol->key);
+    p->data = xstrdup (symbol->data);
+    (void) addnode ((List *) closure, p);
+    return 0;
+}
+
+static void do_symbols ( List *list, char *val)
+{
+    (void) parse_symbols (val, add_symbol_proc, list);
+}
+
+static int walk_symbols (RCSNode *rcs, int (*proc) (Node *, void *), void *closure)
+{
+    if (rcs->symbols == NULL && rcs->symbols_data != NULL)
+    {
+	char *data = xstrdup (rcs->symbols_data);
+	int err = parse_symbols (data, proc, closure);
+	xfree (data);
+	return err;
+    }
+    return walklist (RCS_symbols (rcs), proc, closure);
 }
 
 /*
@@ -2316,7 +2342,7 @@ char *RCS_magicrev (RCSNode *rcs, const char *rev)
 	(void) sprintf (xrev, "%s.%d.%d", rev, RCS_MAGIC_BRANCH, rev_num);
 
 	/* walk the symbols list to see if a magic one already exists */
-	if (walklist (RCS_symbols(rcs), checkmagic_proc, NULL) != 0)
+	if (walk_symbols (rcs, checkmagic_proc, NULL) != 0)
 	    continue;
 
 	/* we found a free magic branch.  Claim it as ours */
@@ -7467,7 +7493,7 @@ static int findnextmagicrev (RCSNode *rcs, const char *rev, int defaultrv)
     info.found = 0;
   
     /* walk the symbols list to find the highest revision. */
-    (void) walklist (RCS_symbols (rcs), findnextmagicrev_proc, &info);
+    (void) walk_symbols (rcs, findnextmagicrev_proc, &info);
 
     if (info.found)
     {
