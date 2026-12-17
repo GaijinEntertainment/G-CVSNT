@@ -1716,7 +1716,7 @@ static void serve_blob (char *arg)
   {
     int nread;
     char *data;
-    if (buf_read_data (buf_from_net, sizeLeft, &data, &nread) != 0)
+    if (buf_read_data (buf_from_net, sizeLeft < BUFFER_DATA_SIZE ? (int) sizeLeft : BUFFER_DATA_SIZE, &data, &nread) != 0)
     {
       error(0,0,"can't recieve data for <%s>", arg);
       caddressed_fs::destroy(pd);
