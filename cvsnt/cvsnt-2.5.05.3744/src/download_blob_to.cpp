@@ -160,13 +160,6 @@ struct BackgroundProcessor:public UrlProvider
     uint32_t shuffle(uint32_t attempt, uint32_t id) const;
     void createShuffles(uint32_t count, uint16_t publicCnt, uint16_t privateCnt);
   } roundRobin;
-
-  uint32_t shuffle(uint32_t attempt, uint32_t id) const;
-  void prepareShuffles(uint32_t count);
-
-#if defined(_WIN32) && 0
-  httplib::detail::WSInit wsinit_;
-#endif
 };
 
 static std::unique_ptr<BackgroundProcessor> processor;

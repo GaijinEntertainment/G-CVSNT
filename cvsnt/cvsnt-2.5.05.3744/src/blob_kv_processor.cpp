@@ -118,8 +118,6 @@ struct KVNetworkProcessor:public BlobNetworkProcessor
         return true;
     return false;
   }
-  virtual bool canDownload() {return true;}
-  virtual bool canUpload() {return true;}
   virtual bool download(const char *hex_hash, std::function<bool(const char *data, size_t data_length)> cb, std::string &err)
   {
     start();

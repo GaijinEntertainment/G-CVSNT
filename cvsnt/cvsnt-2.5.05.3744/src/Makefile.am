@@ -44,7 +44,6 @@ cvsnt_SOURCES = \
     access_log.cpp \
     blob_operations.cpp \
     download_blob_to.cpp \
-    blob_http_processor.cpp \
     blob_kv_processor.cpp \
 	add.cpp \
 	admin.cpp \

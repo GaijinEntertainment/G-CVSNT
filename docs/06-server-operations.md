@@ -101,9 +101,8 @@ The CVS server advertises blob URLs to clients using its own global settings (se
 
 Values are `host[@port]`, e.g. `cvs-proxy.lan@2403`. A `/path` component is not supported by the
 native client: `parse_url_port` (`src/client.cpp:2123`) strips only `@port`, so a path stays inside
-the host string and name resolution fails. An `http://` value does not select the
-HTTP back-end: the client builds only KV-protocol processors (`src/download_blob_to.cpp:291-295`),
-so the HTTP processor is compiled but unreachable from here.
+the host string and name resolution fails. An `http://` value does not work:
+the client has only KV-protocol processors (`src/download_blob_to.cpp:287-291`).
 
 Where these settings live:
 

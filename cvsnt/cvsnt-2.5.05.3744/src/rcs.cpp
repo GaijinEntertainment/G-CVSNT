@@ -133,8 +133,6 @@ static FILE *rcs_internal_lockfile (const char *rcsfile, size_t *lockId);
 static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, size_t lockId);
 static char *rcs_lockfilename (const char *filename);
 static int binary_delta(char **buf1, size_t buf1_len, char **buf2, size_t buf2_len, char **delta, size_t *length);
-static void RCS_putrtree (RCSNode *rcs, char *rev, FILE *fp, const char *basefilename);
-static void putrdelta(RCSVers *vers, FILE *fp, const char *basefilename, const char *rcsfilename);
 static void RCS_reparsercsfile (RCSNode *);
 static int keywords_proc(void *params, const trigger_interface *cb);
 static int prercsdiff_proc(void *params, const trigger_interface *cb);
@@ -561,6 +559,16 @@ void RCS_reparsercsfile (RCSNode *rdata)
     }
 
     rdata->delta_pos = rcsbuf_ftell (&rdata->rcsbuf);
+}
+
+void RCS_setdesc (RCSNode *rcs, const char *desc)
+{
+	if (rcs->free_desc)
+		xfree (rcs->desc);
+	else
+		rcsbuf_valfree (&rcs->rcsbuf, &rcs->desc);
+	rcs->desc = xstrdup (desc);
+	rcs->free_desc = true;
 }
 
 /*
@@ -7570,86 +7578,6 @@ static int findnextmagicrev_proc (Node *p, void *closure)
 	}
     }
     return 1;
-}
-
-struct putrbranch_data
-{
-	FILE *fp;
-	RCSNode *rcs;
-};
-
-/* Create the reverse delta tree */
-static void RCS_putrtree (RCSNode *rcs, char *rev, FILE *fp, const char *basefilename)
-{
-    RCSVers *versp;
-    Node *p, *q, *branch;
-	List *revs = getlist();
-
-	do
-	{
-		/* Find the delta node for this revision. */
-		p = findnode (rcs->versions, rev);
-		if (p == NULL)
-		{
-			error (1, 0,
-				"error parsing repository file %s, file may be corrupt.",
-				rcs->path);
-		}
-
-		versp = (RCSVers *) p->data;
-
-		/* Print the delta node and recurse on its `next' node.  This prints
-		the trunk.  If there are any branches printed on this revision,
-		print those trunks as well. */
-		putrdelta (versp, fp, basefilename, relative_repos(fn_root(rcs->path)));
-
-		if(versp->branches)
-		{
-			p = getnode();
-			p->key = xstrdup(rev);
-			p->data = (char*)versp;
-			p->delproc = no_del;
-			addnode_at_front(revs,p);
-		}
-
-		rev = versp->next;
-	} while(rev);
-
-	for(p=revs->list->next; p!=revs->list;p=p->next)
-	{
-		versp = (RCSVers *) p->data;
-
-		/* Recurse into this routine to do the branches.  This will eventually fail,
-		   but a lot later than the original implementation that blew after 988 versions */
-		branch = versp->branches->list;
-		for (q = branch->next; q != branch; q = q->next)
-			RCS_putrtree (rcs, q->key, fp, basefilename);
-	}
-	dellist(&revs);
-	fflush(fp);
-}
-
-static void putrdelta(RCSVers *vers, FILE *fp, const char *basefilename, const char *rcsfilename)
-{
-    Node *p;
-
-    /* Skip if no revision was supplied, or if it is outdated (cvs admin -o) */
-    if (vers == NULL || vers->outdated)
-		return;
-
-	p = findnode(vers->other_delta, "filename");
-	/* Skip if this version isn't part of this reverse file */
-	if(p && fncmp((const char *)p->data,basefilename))
-		return;
-
-    fprintf (fp, "\n%s\n%s %s;\n%s\t%s",
-	     vers->version, "filename", rcsfilename,
-	     RCSDATE, vers->date);
-
-    fprintf (fp, ";\t%s %s;",
-	     "state", vers->state ? vers->state : "");
-
-    putc ('\n', fp);
 }
 
 /*
