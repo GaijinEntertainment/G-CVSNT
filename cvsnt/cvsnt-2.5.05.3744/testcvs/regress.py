@@ -817,6 +817,51 @@ def t_large_text(r):
              "content after second checkout")
 
 
+_ADMIN_DESC = "a second admin -t replaces the description"
+
+
+@xfail(_ADMIN_DESC, "admin -t frees a description that points into the parse buffer")
+def t_admin_desc(r):
+    r.import_tree("m", {"a.txt": "one\n"})
+    wc = r.checkout("m")
+    _, out = r.cvs(["log", "a.txt"], cwd=wc)
+    author = re.search(r"author: ([^;]+);", out)
+    if not check(author is not None, "log lacks the author:\n" + out):
+        return
+    write(os.path.join(r.repo, "CVSROOT", "admin"), author.group(1) + "\n")
+
+    def desc():
+        rc, out = r.cvs(["log", "-t", "a.txt"], cwd=wc, expect_ok=False)
+        if not check_eq(rc, 0, "log -t failed:\n" + out):
+            return None
+        lines = iter(out.splitlines())
+        for line in lines:
+            if line == "description:":
+                break
+        text = []
+        for line in lines:
+            if line.startswith("===="):
+                return "\n".join(text)
+            text.append(line)
+
+    def set_desc(text):
+        rc, out = r.cvs(["admin", "-t-" + text, "a.txt"], cwd=wc, expect_ok=False)
+        return check_eq(rc, 0, "admin -t-%s failed:\n%s" % (text, out))
+
+    if not set_desc("first description"):
+        return
+    if not check_eq(desc(), "first description", "description after first admin -t"):
+        return
+    if not set_desc("second description"):
+        return
+    if not check_eq(desc(), "second description", "description after second admin -t"):
+        return
+
+    if not set_desc("third description"):
+        return
+    check_eq(desc(), "third description", "description after third admin -t")
+
+
 @test("empty file round trips")
 def t_empty_file(r):
     # Pins the smallest-possible ,v through the parse-buffer pre-size (the
