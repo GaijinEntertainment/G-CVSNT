@@ -533,6 +533,8 @@ int parse_config (const char *cvsroot);
 
 typedef	RETSIGTYPE (*SIGCLEANUPPROC)	();
 extern "C" int SIG_register(int	sig, RETSIGTYPE	(*fn)(int)); /* in gnulib */
+extern "C" void SIG_beginCrSect();
+extern "C" void SIG_endCrSect();
 char *repository_name();
 int isdir(const char *dir);
 int isfile(const char *file);
@@ -630,6 +632,7 @@ void make_directories(const char *name);
 void make_directory(const char *name);
 int mkdir_if_needed (const char *name);
 void rename_file (const char *from, const char *to);
+bool rename_file (const char *from, const char *to, bool fail_on_error);
 /* Expand wildcards in each element of (ARGC,ARGV).  This is according to the
    files which exist in the current directory, and accordingly to OS-specific
    conventions regarding wildcard syntax.  It might be desirable to change the

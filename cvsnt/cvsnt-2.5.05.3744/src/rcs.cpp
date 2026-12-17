@@ -215,6 +215,7 @@ struct rcsdiff_param_t
 #define whitespace(c)	(spacetab[(unsigned char)c] != 0)
 
 static char *rcs_lockfile;
+static bool rcs_lockfile_owned = false;
 static int rcs_lockfd = -1;
 
 /* Open a random RCS file */
@@ -7014,9 +7015,10 @@ RETSIGTYPE rcs_cleanup (int sig)
 		error (0, errno, "error closing lock file %s", tmp);
 	    rcs_lockfd = -1;
 	}
-	if (unlink_file (tmp) < 0
+	if (rcs_lockfile_owned && unlink_file (tmp) < 0
 	    && !existence_error (errno))
 	    error (0, errno, "cannot remove %s", tmp);
+	rcs_lockfile_owned = false;
     }
 }
 
@@ -7101,9 +7103,12 @@ static FILE *rcs_internal_lockfile (const char *rcsfile, size_t* lockId)
     /* For Win32, if the file is open, it is locked.  Try to deleted it, otherwise the following open will fail */
     unlink(rcs_lockfile);
 #endif
+    SIG_beginCrSect ();
     rcs_lockfd = CVS_OPEN (rcs_lockfile,
 		       OPEN_BINARY | O_WRONLY | O_CREAT | O_EXCL | O_TRUNC,
 		       S_IRUSR | S_IRGRP | S_IROTH);
+    rcs_lockfile_owned = rcs_lockfd >= 0;
+    SIG_endCrSect ();
 
     if (rcs_lockfd < 0)
     {
@@ -7138,7 +7143,13 @@ static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, const size_t *lock
 	error (1, errno, "error closing lock file %s", rcs_lockfile);
     rcs_lockfd = -1;
 
-    rename_file (rcs_lockfile, rcsfile);
+    SIG_beginCrSect ();
+    const bool renamed = rename_file (rcs_lockfile, rcsfile, false);
+    if (renamed)
+	rcs_lockfile_owned = false;
+    SIG_endCrSect ();
+    if (!renamed)
+	error (1, 0, "could not write %s", fn_root (rcsfile));
 
 	if (lockId)
 		do_unlock_file(*lockId);
