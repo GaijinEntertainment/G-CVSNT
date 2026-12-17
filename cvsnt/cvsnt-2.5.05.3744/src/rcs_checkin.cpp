@@ -1328,9 +1328,9 @@ int RCS_checkin (RCSNode *rcs, const char *workfile, const char *message, const 
 	}
     }
 
-    /* Add DELTA to RCS->VERSIONS. */
+    /* Add DELTA to RCS->VERSIONS_. */
     if (RCS_versions (rcs) == NULL)
-	rcs->versions = getlist();
+	rcs->versions_ = getlist();
     nodep = getnode();
     nodep->type = RCSVERS;
     nodep->delproc = rcsvers_delproc;

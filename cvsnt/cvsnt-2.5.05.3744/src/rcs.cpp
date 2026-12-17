@@ -381,9 +381,9 @@ void RCS_reparsercsfile (RCSNode *rdata)
 
     /* make a node */
     /* This probably shouldn't be done until later: if a file has an
-       empty revision tree (which is permissible), rdata->versions
+       empty revision tree (which is permissible), rdata->versions_
        should be NULL. -twp */
-    rdata->versions = getlist ();
+    rdata->versions_ = getlist ();
 
     /*
      * process all the special header information, break out when we get to
@@ -539,53 +539,53 @@ void RCS_reparsercsfile (RCSNode *rdata)
 		q->key = vnode->version;
 
 		/* add the nodes to the list */
-		addnode (rdata->versions, q);
+		addnode (rdata->versions_, q);
     }
 
     /* Here KEY and VALUE are whatever caused getdelta to return NULL.  */
 
     if (STREQ (key, RCSDESC))
     {
-	if (rdata->desc != NULL)
+	if (rdata->desc_ != NULL)
 	{
 	    error (0, 0,
 		   "warning: duplicate key `%s' in RCS file `%s'",
 		   key, rcsfiledatapath);
 		if(rdata->free_desc)
-			xfree (rdata->desc);
+			xfree (rdata->desc_);
 		else
-			rcsbuf_valfree(&rdata->rcsbuf,&rdata->desc);
+			rcsbuf_valfree(&rdata->rcsbuf,&rdata->desc_);
 	}
-	rcsbuf_valcopy (&rdata->desc, &rdata->rcsbuf, value, 1, (size_t *) NULL, false);
+	rcsbuf_valcopy (&rdata->desc_, &rdata->rcsbuf, value, 1, (size_t *) NULL, false);
 	rdata->free_desc=false;
     }
 
-    rdata->delta_pos = rcsbuf_ftell (&rdata->rcsbuf);
+    rdata->delta_pos_ = rcsbuf_ftell (&rdata->rcsbuf);
 }
 
 void RCS_setdesc (RCSNode *rcs, const char *desc)
 {
 	if (rcs->free_desc)
-		xfree (rcs->desc);
+		xfree (rcs->desc_);
 	else
-		rcsbuf_valfree (&rcs->rcsbuf, &rcs->desc);
-	rcs->desc = xstrdup (desc);
+		rcsbuf_valfree (&rcs->rcsbuf, &rcs->desc_);
+	rcs->desc_ = xstrdup (desc);
 	rcs->free_desc = true;
 }
 
 Node *RCS_findversion (RCSNode *rcs, const char *rev)
 {
-  return findnode (rcs->versions, rev);
+  return findnode (rcs->versions_, rev);
 }
 
 List *RCS_versions (RCSNode *rcs)
 {
-  return rcs->versions;
+  return rcs->versions_;
 }
 
 const char *RCS_getdesc (RCSNode *rcs)
 {
-  return rcs->desc;
+  return rcs->desc_;
 }
 
 /*
@@ -806,7 +806,7 @@ void freercsnode (RCSNode **rnodep)
  */
 static void free_rcsnode_contents (RCSNode *rnode)
 {
-    dellist (&rnode->versions);
+    dellist (&rnode->versions_);
     if (rnode->symbols != (List *) NULL)
 		dellist (&rnode->symbols);
 	rcsbuf_valfree(&rnode->rcsbuf,&rnode->symbols_data);
@@ -830,9 +830,9 @@ static void free_rcsnode_contents (RCSNode *rnode)
 		dellist (&rnode->locks);
 	rcsbuf_valfree(&rnode->rcsbuf,&rnode->comment);
 	if(rnode->free_desc)
-		xfree(rnode->desc);
+		xfree(rnode->desc_);
 	else
-		rcsbuf_valfree(&rnode->rcsbuf,&rnode->desc);
+		rcsbuf_valfree(&rnode->rcsbuf,&rnode->desc_);
 	xfree (rnode->lock_version);
 }
 
@@ -2091,7 +2091,7 @@ char *RCS_tag2rev (RCSNode *rcs, const char *tag)
 
 static char *single_revision (RCSNode *rcs)
 {
-    Node *n = rcs->versions->list->next;
+    Node *n = rcs->versions_->list->next;
     if (n->type != RCSVERS || n->data == NULL)
         return NULL;
 
@@ -5151,7 +5151,7 @@ int RCS_exist_tag (RCSNode *rcs, char *tag)
 
 /*
  * TRUE if RCS revision number "rev" exists.
- * This includes magic branch revisions, not found in rcs->versions,
+ * This includes magic branch revisions, not found in rcs->versions_,
  * but only in rcs->symbols, requiring a list walk to find them.
  * Take advantage of list walk callback function already used by
  * RCS_delete_revs, above.
@@ -6556,14 +6556,14 @@ static int putrcsfield_proc (Node *node, void *vfp)
 /* Seek within an rcs file */
 static void rcsbuf_setpos_to_delta_base(RCSNode *rcs)
 {
-	rcs->rcsbuf.ptr=rcs->rcsbuf.buffer+rcs->delta_pos;
-	CVS_FSEEK(rcs->rcsbuf.fp,rcs->delta_pos,0);
+	rcs->rcsbuf.ptr=rcs->rcsbuf.buffer+rcs->delta_pos_;
+	CVS_FSEEK(rcs->rcsbuf.fp,rcs->delta_pos_,0);
 	/* Refill one chunk, not the whole remaining capacity: the pre-sized
 	   buffer would otherwise pull the entire deltatext tail resident, and
 	   rcsbuf_reuse_delta_buffer then memmoves that whole remainder once
 	   per delta on the RCS_deltas / RCS_fully_parse walks.  A chunk keeps
 	   the per-delta move bounded by RCSBUF_BUFSIZE.  */
-	size_t want = rcs->rcsbuf.buffer_size-rcs->delta_pos;
+	size_t want = rcs->rcsbuf.buffer_size-rcs->delta_pos_;
 	if (want > RCSBUF_BUFSIZE)
 		want = RCSBUF_BUFSIZE;
 	size_t siz = fread(rcs->rcsbuf.ptr,1,want,rcs->rcsbuf.fp);
@@ -6572,16 +6572,16 @@ static void rcsbuf_setpos_to_delta_base(RCSNode *rcs)
 		error(1,errno,"Couldn't read rcs file");
 	}
 	rcs->rcsbuf.ptrend=rcs->rcsbuf.ptr+siz;
-	rcs->rcsbuf.base_pos=rcs->delta_pos;
+	rcs->rcsbuf.base_pos=rcs->delta_pos_;
 }
 
 static void rcsbuf_reuse_delta_buffer(RCSNode *rcs)
 {
-	rcs->rcsbuf.base_pos+=rcs->rcsbuf.ptr-(rcs->rcsbuf.buffer+rcs->delta_pos);
+	rcs->rcsbuf.base_pos+=rcs->rcsbuf.ptr-(rcs->rcsbuf.buffer+rcs->delta_pos_);
 	if(rcs->rcsbuf.ptrend>rcs->rcsbuf.ptr)
-		memmove(rcs->rcsbuf.buffer+rcs->delta_pos,rcs->rcsbuf.ptr,rcs->rcsbuf.ptrend-rcs->rcsbuf.ptr);
-	rcs->rcsbuf.ptrend=rcs->rcsbuf.buffer+rcs->delta_pos+(rcs->rcsbuf.ptrend-rcs->rcsbuf.ptr);
-	rcs->rcsbuf.ptr=rcs->rcsbuf.buffer+rcs->delta_pos;
+		memmove(rcs->rcsbuf.buffer+rcs->delta_pos_,rcs->rcsbuf.ptr,rcs->rcsbuf.ptrend-rcs->rcsbuf.ptr);
+	rcs->rcsbuf.ptrend=rcs->rcsbuf.buffer+rcs->delta_pos_+(rcs->rcsbuf.ptrend-rcs->rcsbuf.ptr);
+	rcs->rcsbuf.ptr=rcs->rcsbuf.buffer+rcs->delta_pos_;
 }
 
 /* Output the admin node for RCS into stream FP. */
@@ -6749,20 +6749,20 @@ static void RCS_putdtree (RCSNode *rcs, char *rev, FILE *fp)
 	/* No fflush here: this function recurses once per branch, so a flush
 	   at the end of every invocation forced one short write() per branch
 	   node.  CVS_FTELL reports the logical position, buffered bytes
-	   included, so delta_pos needs no flush either; fclose flushes the
+	   included, so delta_pos_ needs no flush either; fclose flushes the
 	   stream before the file is renamed into place.  */
 }
 
 static void RCS_putdesc (RCSNode *rcs, FILE *fp)
 {
     fprintf (fp, "\n\n%s\n@", RCSDESC);
-    if (rcs->desc != NULL)
+    if (rcs->desc_ != NULL)
     {
-	int len = strlen (rcs->desc);
+	int len = strlen (rcs->desc_);
 	if (len > 0)
 	{
-	    expand_at_signs (rcs->desc, len, fp);
-	    if (rcs->desc[len-1] != '\n')
+	    expand_at_signs (rcs->desc_, len, fp);
+	    if (rcs->desc_[len-1] != '\n')
 		putc ('\n', fp);
 	}
     }

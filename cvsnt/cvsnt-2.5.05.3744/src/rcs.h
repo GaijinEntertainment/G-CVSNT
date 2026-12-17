@@ -77,7 +77,7 @@ struct rcsbuffer
 	/* File has been read for checkout */
 	bool modified;
 
-	/* Buffer base.. not that 0->RCSNode->delta_pos is always static */
+	/* Buffer base.. not that 0->RCSNode->delta_pos_ is always static */
 	size_t base_pos;
 };
 
@@ -130,7 +130,7 @@ struct rcsnode
 
 	/* List of nodes (type RCSVERS), the key of which the numeric revision
        number, and the data of which is an RCSVers * for the revision.  */
-    List *versions;
+    List *versions_;
 
     /* Value for access keyword from RCS header, or NULL if empty.
        FIXME: RCS_delaccess would also seem to use "" for empty.  We
@@ -153,10 +153,10 @@ struct rcsnode
     char *comment;
 
     /* Value for the desc field in the RCS file, or NULL if empty.  */
-    char *desc;
+    char *desc_;
 
     /* File offset of the first deltatext node, so we can seek there.  */
-    off_t delta_pos;
+    off_t delta_pos_;
 
     /* Newphrases from the RCS header.  List of nodes, the key of which
        is the "id" which introduces the newphrase, and the value of which
@@ -172,7 +172,7 @@ struct rcsnode
 	
 	bool free_head; // true if head is alloced 
 	bool free_branch; // true if branch is alloced 
-	bool free_desc; // true if desc is alloced
+	bool free_desc; // true if desc_ is alloced
 	bool free_access; // true is access is alloced
 };
 
