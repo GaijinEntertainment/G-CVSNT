@@ -40,7 +40,6 @@
 #define IDD_PAGE7                       1037
 #define IDC_ENABLEZEROCONF              1038
 #define IDD_PAGE4                       1038
-#define IDC_ATOMICCHECKOUTS             1039
 #define IDD_DIALOG1                     1040
 #define IDC_GLOBALSCRIPT                1041
 #define IDC_EDIT1                       2002

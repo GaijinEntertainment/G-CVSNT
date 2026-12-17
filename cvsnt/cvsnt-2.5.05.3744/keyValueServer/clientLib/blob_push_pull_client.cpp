@@ -112,6 +112,7 @@ BlobSocket start_blob_push_client(const char* url, int port, const char* root, i
     return BlobSocket();
   }
   raw_set_socket_def_options(raw_sockfd);
+  raw_send_recieve_sock_timeout(raw_sockfd, login_socket_timeout);
   raw_set_socket_no_delay(raw_sockfd, true);
 
   char greeting[greeting_length+1];
@@ -253,6 +254,7 @@ BlobSocket start_blob_push_client(const char* url, int port, const char* root, i
     return BlobSocket();
   }
 
+  raw_send_recieve_sock_timeout(raw_sockfd, default_socket_timeout);
   blob_logmessage(LOG_NOTIFY, "Connected to <%s:%d>, connection = %d", url, port, blobSocket.opaque);
 
   return blobSocket;

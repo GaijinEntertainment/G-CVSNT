@@ -840,6 +840,17 @@ void rename_file (const char *from, const char *to)
   rename_file(from, to, true);
 }
 
+bool open_file_survives_rename (FILE *fp)
+{
+  static bool traced = false;
+  if (!traced)
+  {
+    TRACE(3,"open files survive a rename on this file system: %s", "no");
+    traced = true;
+  }
+  return false;
+}
+
 /*
  * unlink a file, if possible.
  */
@@ -866,7 +877,10 @@ int unlink_file (const char *f)
 
 	if(!DeleteFile(fn))
 	{
-		_dosmaperr(GetLastError());
+		DWORD err = GetLastError();
+		if(fa&FILE_ATTRIBUTE_READONLY)
+			SetFileAttributes(fn,fa);
+		_dosmaperr(err);
 		return -1;
 	}
 	return 0;

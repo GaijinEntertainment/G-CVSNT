@@ -32,6 +32,8 @@ extern int annotate_width;
 
 // Force locks to be write always, for rtag.
 int lock_for_write;
+int force_read_locks;
+int read_without_lock;
 
 /* The RCS -k options */
 /* General form is [encoding][flags...] */
@@ -130,11 +132,9 @@ static int count_delta_actions (Node *, void *);
 static void putdeltatext (FILE *fp, Deltatext *d, int compress);
 
 static FILE *rcs_internal_lockfile (const char *rcsfile, size_t *lockId);
-static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, size_t lockId);
+static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, const size_t *lockId);
 static char *rcs_lockfilename (const char *filename);
 static int binary_delta(char **buf1, size_t buf1_len, char **buf2, size_t buf2_len, char **delta, size_t *length);
-static void RCS_putrtree (RCSNode *rcs, char *rev, FILE *fp, const char *basefilename);
-static void putrdelta(RCSVers *vers, FILE *fp, const char *basefilename, const char *rcsfilename);
 static void RCS_reparsercsfile (RCSNode *);
 static int keywords_proc(void *params, const trigger_interface *cb);
 static int prercsdiff_proc(void *params, const trigger_interface *cb);
@@ -215,6 +215,7 @@ struct rcsdiff_param_t
 #define whitespace(c)	(spacetab[(unsigned char)c] != 0)
 
 static char *rcs_lockfile;
+static bool rcs_lockfile_owned = false;
 static int rcs_lockfd = -1;
 
 /* Open a random RCS file */
@@ -351,6 +352,17 @@ static RCSNode *RCS_parsercsfile_i (const char *rcsfile)
 }
 
 
+static void release_symbols_data (RCSNode *rcs)
+{
+	if (rcs->free_symbols_data)
+	{
+		xfree (rcs->symbols_data);
+		rcs->free_symbols_data = false;
+	}
+	else
+		rcsbuf_valfree(&rcs->rcsbuf,&rcs->symbols_data);
+}
+
 /* Do the real work of parsing an RCS file.
 
    On error, die with a fatal error; if it returns at all it was successful.
@@ -472,6 +484,8 @@ void RCS_reparsercsfile (RCSNode *rdata)
 
 	if (STREQ (RCSSYMBOLS, key))
 	{
+	    if (rdata->symbols_data != NULL)
+		release_symbols_data (rdata);
 	    if (value != NULL)
 		 rcsbuf_valcopy (&rdata->symbols_data, &rdata->rcsbuf, value, 0, (size_t *) NULL, false);
 	    continue;
@@ -561,6 +575,16 @@ void RCS_reparsercsfile (RCSNode *rdata)
     }
 
     rdata->delta_pos = rcsbuf_ftell (&rdata->rcsbuf);
+}
+
+void RCS_setdesc (RCSNode *rcs, const char *desc)
+{
+	if (rcs->free_desc)
+		xfree (rcs->desc);
+	else
+		rcsbuf_valfree (&rcs->rcsbuf, &rcs->desc);
+	rcs->desc = xstrdup (desc);
+	rcs->free_desc = true;
 }
 
 /*
@@ -762,7 +786,7 @@ void freercsnode (RCSNode **rnodep)
     }
     xfree ((*rnodep)->path);
 
-	if((*rnodep)->rcsbuf.lockId)
+	if((*rnodep)->rcsbuf.lockId && !(*rnodep)->rcsbuf.lock_skipped)
 		do_unlock_file((*rnodep)->rcsbuf.lockId);
 
 	rcsbuf_close(&(*rnodep)->rcsbuf);
@@ -783,7 +807,7 @@ static void free_rcsnode_contents (RCSNode *rnode)
     dellist (&rnode->versions);
     if (rnode->symbols != (List *) NULL)
 		dellist (&rnode->symbols);
-	rcsbuf_valfree(&rnode->rcsbuf,&rnode->symbols_data);
+	release_symbols_data (rnode);
 	rcsbuf_valfree(&rnode->rcsbuf,&rnode->properties_data);
 	rcsbuf_valfree(&rnode->rcsbuf,&rnode->expand);
 	if(rnode->free_head)
@@ -902,9 +926,19 @@ static int rcsbuf_open(struct rcsbuffer *rcsbuf, const char *filename)
     rcsbuf->at_string = 0;
     rcsbuf->embedded_at = 0;
 
-	if(!orig_lockId)
+	const char *base = last_component (filename);
+	if(!orig_lockId && read_without_lock && !lock_for_write && open_file_survives_rename (fp)
+		&& fncmp (ISDIRSEP (*base) ? base + 1 : base, RCSREPOVERSION RCSEXT) != 0)
+	{
+		rcsbuf->lockId = (size_t)-1;
+		rcsbuf->lock_is_write = false;
+		rcsbuf->lock_skipped = true;
+	}
+	else if(!orig_lockId)
 	{
 		rcsbuf->lockId=do_lock_file(filename, NULL, lock_for_write, 1);
+		rcsbuf->lock_is_write = lock_for_write != 0;
+		rcsbuf->lock_skipped = false;
 		if(!rcsbuf->lockId)
 		{
 			rcsbuf_close(rcsbuf);
@@ -923,7 +957,8 @@ static int rcsbuf_open(struct rcsbuffer *rcsbuf, const char *filename)
  		fp = CVS_FOPEN(filename, FOPEN_BINARY_READ);
  		if(!fp)
 		{
- 			do_unlock_file(rcsbuf->lockId);
+			if(!rcsbuf->lock_skipped)
+				do_unlock_file(rcsbuf->lockId);
  			rcsbuf->lockId=0;
 			rcsbuf_close(rcsbuf); 
 
@@ -1733,9 +1768,10 @@ static void rcsbuf_get_buffered (struct rcsbuffer *rcsbuf, char **datap, size_t 
 /*
  * process the symbols list of the rcs file
  */
-static void do_symbols ( List *list, char *val)
+static int parse_symbols (char *val, int (*proc) (Node *, void *), void *closure)
 {
-    Node *p;
+    Node symbol = {};
+    int err = 0;
     char *cp = val, *cp2;
     char *tag, *rev,*eol;
 	int in_string;
@@ -1787,12 +1823,37 @@ static void do_symbols ( List *list, char *val)
 	if (*cp != '\0')
 		*cp++ = '\0';
 
-	/* make a new node and add it to the list */
-	p = getnode ();
-	p->key = xstrdup (tag);
-	p->data = xstrdup (rev);
-	(void) addnode (list, p);
+	symbol.key = tag;
+	symbol.data = rev;
+	err += proc (&symbol, closure);
     }
+    return err;
+}
+
+static int add_symbol_proc (Node *symbol, void *closure)
+{
+    Node *p = getnode ();
+    p->key = xstrdup (symbol->key);
+    p->data = xstrdup (symbol->data);
+    (void) addnode ((List *) closure, p);
+    return 0;
+}
+
+static void do_symbols ( List *list, char *val)
+{
+    (void) parse_symbols (val, add_symbol_proc, list);
+}
+
+static int walk_symbols (RCSNode *rcs, int (*proc) (Node *, void *), void *closure)
+{
+    if (rcs->symbols == NULL && rcs->symbols_data != NULL)
+    {
+	char *data = xstrdup (rcs->symbols_data);
+	int err = parse_symbols (data, proc, closure);
+	xfree (data);
+	return err;
+    }
+    return walklist (RCS_symbols (rcs), proc, closure);
 }
 
 /*
@@ -2303,7 +2364,7 @@ char *RCS_magicrev (RCSNode *rcs, const char *rev)
 	(void) sprintf (xrev, "%s.%d.%d", rev, RCS_MAGIC_BRANCH, rev_num);
 
 	/* walk the symbols list to see if a magic one already exists */
-	if (walklist (RCS_symbols(rcs), checkmagic_proc, NULL) != 0)
+	if (walk_symbols (rcs, checkmagic_proc, NULL) != 0)
 	    continue;
 
 	/* we found a free magic branch.  Claim it as ours */
@@ -2551,7 +2612,6 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
     char *xtag;
     char *nextvers;
     char *cp;
-	char *v,*branch;
 
     /* make sure we have something to look at... */
     assert (rcs != NULL);
@@ -2559,25 +2619,7 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
 	if(!tag)
 		tag="HEAD";
 
-	/* If the file is stale, get the version we locked, not HEAD */
 	assert(rcs->rcsbuf.lockId);
-
-	if(strchr(tag,'.')) /* This is a dotted name.  Convert to branch name */
-	{
-		branch = RCS_branchfromversion(rcs,tag);
-		if(!branch)
-			branch=xstrdup("HEAD");
-	}
-	else
-		branch = xstrdup(tag);
-
-	if(atomic_checkouts)
-	{
-		do_lock_version(rcs->rcsbuf.lockId, branch, &v);
-		xfree(branch);
-		if(v && v[0])
-			return xstrdup(v);
-	}
 
 	if(!strcmp(tag,"HEAD"))
 		return RCS_head(rcs);
@@ -2841,18 +2883,9 @@ char *RCS_getbranchpoint (RCSNode *rcs, char *target)
  */
 char *RCS_head (RCSNode *rcs)
 {
-	char *v;
     /* make sure we have something to look at... */
     assert (rcs != NULL);
 	assert (rcs->rcsbuf.lockId);
-
-	if(atomic_checkouts)
-	{
-		/* If the file is stale, get the version we locked, not HEAD */
-		do_lock_version(rcs->rcsbuf.lockId, rcs->branch?rcs->branch:"HEAD", &v);
-		if(v && v[0])
-			return xstrdup(v);
-	}
 
 	/*
 	* NOTE: we call getbranch with force_tag_match set to avoid any
@@ -3220,8 +3253,7 @@ List *RCS_symbols(RCSNode *rcs)
     if (rcs->symbols_data) {
 	rcs->symbols = getlist ();
 	do_symbols (rcs->symbols, rcs->symbols_data);
-	rcsbuf_valfree(&rcs->rcsbuf,&rcs->symbols_data);
-	rcs->symbols_data = NULL;
+	release_symbols_data (rcs);
     }
 
     return rcs->symbols;
@@ -3240,6 +3272,21 @@ List *RCS_properties(RCSNode *rcs)
     }
 
     return rcs->properties;
+}
+
+static bool raw_symbols_may_have (const char *data, const char *tag)
+{
+    size_t len = strlen (tag);
+
+    for (const char *cp = strchr (data, ':'); cp; cp = strchr (cp + 1, ':'))
+    {
+	if ((size_t) (cp - data) < len)
+	    continue;
+	const char *start = cp - len;
+	if ((start == data || whitespace (start[-1])) && fnncmp (start, tag, len) == 0)
+	    return true;
+    }
+    return false;
 }
 
 /*
@@ -3305,6 +3352,15 @@ static char *translate_symtag (RCSNode *rcs, const char *tag)
 				}
 			oldvers = vers;
 		}
+		return NULL;
+	}
+
+	const unsigned char raw_symbol_miss_limit = 8;
+	if (rcs->symbols == NULL && rcs->symbols_data != NULL
+		&& rcs->raw_symbol_misses < raw_symbol_miss_limit
+		&& !raw_symbols_may_have (rcs->symbols_data, tag))
+	{
+		rcs->raw_symbol_misses++;
 		return NULL;
 	}
 
@@ -4852,6 +4908,18 @@ RCS_settag (RCSNode *rcs, const char *tag, const char *rev, const char *date)
     /* At this point rcs->symbol_data may not have been parsed.
        Calling RCS_symbols will force it to be parsed into a list
        which we can easily manipulate.  */
+    if (rcs->symbols == NULL && rcs->symbols_data != NULL && rev != NULL
+	&& !rcs->free_symbols_data && !raw_symbols_may_have (rcs->symbols_data, tag))
+    {
+	size_t oldlen = strlen (rcs->symbols_data);
+	char *data = (char*)xmalloc (strlen (tag) + strlen (rev) + oldlen + 4);
+	sprintf (data, "%s:%s%s%s", tag, rev, oldlen ? "\n\t" : "", rcs->symbols_data);
+	release_symbols_data (rcs);
+	rcs->symbols_data = data;
+	rcs->free_symbols_data = true;
+	return 0;
+    }
+
     symbols = RCS_symbols (rcs);
     if (symbols == NULL)
     {
@@ -7041,9 +7109,10 @@ RETSIGTYPE rcs_cleanup (int sig)
 		error (0, errno, "error closing lock file %s", tmp);
 	    rcs_lockfd = -1;
 	}
-	if (unlink_file (tmp) < 0
+	if (rcs_lockfile_owned && unlink_file (tmp) < 0
 	    && !existence_error (errno))
 	    error (0, errno, "cannot remove %s", tmp);
+	rcs_lockfile_owned = false;
     }
 }
 
@@ -7108,7 +7177,8 @@ static FILE *rcs_internal_lockfile (const char *rcsfile, size_t* lockId)
     assert (rcs_lockfd < 0);
     rcs_lockfile = rcs_lockfilename (rcsfile);
 
-	*lockId = do_lock_file(rcsfile,NULL,1, 1); /* Ask lockserver for an exclusive write lock */
+	if (lockId)
+		*lockId = do_lock_file(rcsfile,NULL,1, 1); /* Ask lockserver for an exclusive write lock */
 
     /* Try to open exclusively.  POSIX.1 guarantees that O_EXCL|O_CREAT
        guarantees an exclusive open.  According to the RCS source, with
@@ -7127,9 +7197,12 @@ static FILE *rcs_internal_lockfile (const char *rcsfile, size_t* lockId)
     /* For Win32, if the file is open, it is locked.  Try to deleted it, otherwise the following open will fail */
     unlink(rcs_lockfile);
 #endif
+    SIG_beginCrSect ();
     rcs_lockfd = CVS_OPEN (rcs_lockfile,
 		       OPEN_BINARY | O_WRONLY | O_CREAT | O_EXCL | O_TRUNC,
 		       S_IRUSR | S_IRGRP | S_IROTH);
+    rcs_lockfile_owned = rcs_lockfd >= 0;
+    SIG_endCrSect ();
 
     if (rcs_lockfd < 0)
     {
@@ -7143,7 +7216,7 @@ static FILE *rcs_internal_lockfile (const char *rcsfile, size_t* lockId)
     return fp;
 }
 
-static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, size_t lockId)
+static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, const size_t *lockId)
 {
     assert (rcs_lockfile != NULL);
     assert (rcs_lockfd >= 0);
@@ -7164,9 +7237,16 @@ static void rcs_internal_unlockfile (FILE *fp, char *rcsfile, size_t lockId)
 	error (1, errno, "error closing lock file %s", rcs_lockfile);
     rcs_lockfd = -1;
 
-    rename_file (rcs_lockfile, rcsfile);
+    SIG_beginCrSect ();
+    const bool renamed = rename_file (rcs_lockfile, rcsfile, false);
+    if (renamed)
+	rcs_lockfile_owned = false;
+    SIG_endCrSect ();
+    if (!renamed)
+	error (1, 0, "could not write %s", fn_root (rcsfile));
 
-	do_unlock_file(lockId);
+	if (lockId)
+		do_unlock_file(*lockId);
 
     {
 	/* Use a temporary to make sure there's no interval
@@ -7201,6 +7281,21 @@ static char *rcs_lockfilename (const char *rcsfile)
     return lockfile;
 }
 
+static void rcs_check_open_file_at_path (RCSNode *rcs)
+{
+#ifndef _WIN32
+	struct stat open_sb, path_sb;
+	if (rcs->rcsbuf.fp == NULL)
+	  return;
+	if (fstat (fileno (rcs->rcsbuf.fp), &open_sb) != 0)
+	  error (1, errno, "cannot fstat %s", fn_root (rcs->path));
+	if (CVS_STAT (rcs->path, &path_sb) != 0)
+	  error (1, errno, "cannot stat %s", fn_root (rcs->path));
+	if (open_sb.st_dev != path_sb.st_dev || open_sb.st_ino != path_sb.st_ino)
+	  error (1, 0, "%s changed after this command read it; run the command again", fn_root (rcs->path));
+#endif
+}
+
 /* Rewrite an RCS file.  The basic idea here is that the caller should
    first call RCS_reparsercsfile, then munge the data structures as
    desired (via RCS_delete_revs, RCS_settag, &c), then call RCS_rewrite.
@@ -7220,6 +7315,7 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
 	size_t lockId_temp;
 
 	TRACE(2,"RCS_rewrite(%s,%s,%s,%d)",rcs?rcs->path:"",newdtext?newdtext->text:"",insertpt,compress_new_delta);
+	assert (!read_without_lock);
 
     if (noexec)
 		return;
@@ -7227,7 +7323,11 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
 	/* Make sure we're operating on an actual file and not a symlink.  */
     resolve_symlink (&(rcs->path));
 
-    fout = rcs_internal_lockfile (rcs->path, &lockId_temp);
+	const bool has_write_lock = rcs->rcsbuf.lockId && rcs->rcsbuf.lock_is_write
+		&& rcs->rcsbuf.filename && !strcmp (rcs->path, rcs->rcsbuf.filename);
+	size_t *const temp_lock = has_write_lock ? NULL : &lockId_temp;
+    fout = rcs_internal_lockfile (rcs->path, temp_lock);
+	rcs_check_open_file_at_path (rcs);
 
 	/* The admin and delta-tree writers below emit thousands of small
 	   stdio calls per file; a large stream buffer keeps that from
@@ -7256,17 +7356,8 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
     RCS_copydeltas (rcs, fout, newdtext, insertpt, compress_new_delta);
 	fflush(fout);
 
-	if(newdtext && atomic_checkouts)
-	{
-		Node *vers = findnode (rcs->versions, newdtext->version);
-		RCSVers *vnode = (RCSVers*)vers->data;
-		char *branch = RCS_branchfromversion(rcs,newdtext->version);
-		do_modified(lockId_temp,newdtext->version,insertpt,branch?branch:"HEAD",(vnode->state && !strcmp(vnode->state,RCSDEAD))?'D':'M');
-		xfree(branch);
-	}
-
     rcsbuf_close (&rcs->rcsbuf);
-    rcs_internal_unlockfile (fout, rcs->path, lockId_temp);
+    rcs_internal_unlockfile (fout, rcs->path, temp_lock);
 
 	/* rcsbuf_close above freed the buffer that every string in the node
 	   points into, so the node is unusable either way.  Release the
@@ -7392,22 +7483,9 @@ struct findnextmagicrev_info
     const char *target_rev;
     int target_rev_dots;
     int target_rev_len;
-    List *rev_list;
+    int max_term;
+    int found;
 };
-
-/* sort a list assuming that the data members are integers */
-static int findnextmagicrev_sortfunc(const Node *p, const Node *q)
-{
-    /* We want the highest value sorted first, to make it easy to find */
-    return (q->data - p->data);
-}
-
-/* free a list node where the data member is an integer */
-static void findnextmagicrev_delproc (Node *p)
-{
-    /* Do nothing, it's not a pointer */
-    p->data = 0;
-}
 
 /*
  * Go through the symbolic tag list, find the next unused magic
@@ -7428,23 +7506,15 @@ static int findnextmagicrev (RCSNode *rcs, const char *rev, int defaultrv)
     info.target_rev = rev;
     info.target_rev_dots = numdots (rev) + 2;
     info.target_rev_len = strlen (rev);
-    info.rev_list = getlist ();
+    info.max_term = 0;
+    info.found = 0;
   
     /* walk the symbols list to find the highest revision. */
-    (void) walklist (RCS_symbols (rcs), findnextmagicrev_proc, &info);
+    (void) walk_symbols (rcs, findnextmagicrev_proc, &info);
 
-    if (! list_isempty (info.rev_list))
+    if (info.found)
     {
-	int i = 0;
-
-	/* sort the list that came back */
-	sortlist(info.rev_list, findnextmagicrev_sortfunc);
-
-	/* Get the highest numeric value */
-	// Cast pointer to in to int is an error in gcc
-	// This is probably masking another bug - the data values are pointers
-	// to allocated memory, not integer values
-	rv = (int)(unsigned long)(void*)info.rev_list->list->next->data;  
+	rv = info.max_term;
 
 	/* adjust to next even number if we found something */
 	if (rv != defaultrv)
@@ -7456,13 +7526,12 @@ static int findnextmagicrev (RCSNode *rcs, const char *rev, int defaultrv)
 	}
     }
 
-    dellist (&(info.rev_list));
     return rv;
 }
 
 /*
  * walklist proc to find all "interesting" revs,
- * and put them in a list for the caller to look through.
+ * and keep the highest term for the caller.
  * Interesting is defined as having numdots+2 and same initial
  * substring (up to the dot of numdots+1), or the second to last
  * term indicates this is a magic branch.
@@ -7557,99 +7626,14 @@ static int findnextmagicrev_proc (Node *p, void *closure)
 		}
 		if (term_to_add != 0)
 		{
-		    Node *n = getnode ();
-		    n->type = VARIABLE;
-		    n->key = 0;
-		    n->data = (char*)term_to_add;
-		    n->delproc = findnextmagicrev_delproc;
-
-		    /* dupe insert won't fail because we aren't using a hash */
-		    addnode (pinfo->rev_list, n); 
+		    if (!pinfo->found || term_to_add > pinfo->max_term)
+			pinfo->max_term = term_to_add;
+		    pinfo->found = 1;
 		}
 	    }
 	}
     }
     return 1;
-}
-
-struct putrbranch_data
-{
-	FILE *fp;
-	RCSNode *rcs;
-};
-
-/* Create the reverse delta tree */
-static void RCS_putrtree (RCSNode *rcs, char *rev, FILE *fp, const char *basefilename)
-{
-    RCSVers *versp;
-    Node *p, *q, *branch;
-	List *revs = getlist();
-
-	do
-	{
-		/* Find the delta node for this revision. */
-		p = findnode (rcs->versions, rev);
-		if (p == NULL)
-		{
-			error (1, 0,
-				"error parsing repository file %s, file may be corrupt.",
-				rcs->path);
-		}
-
-		versp = (RCSVers *) p->data;
-
-		/* Print the delta node and recurse on its `next' node.  This prints
-		the trunk.  If there are any branches printed on this revision,
-		print those trunks as well. */
-		putrdelta (versp, fp, basefilename, relative_repos(fn_root(rcs->path)));
-
-		if(versp->branches)
-		{
-			p = getnode();
-			p->key = xstrdup(rev);
-			p->data = (char*)versp;
-			p->delproc = no_del;
-			addnode_at_front(revs,p);
-		}
-
-		rev = versp->next;
-	} while(rev);
-
-	for(p=revs->list->next; p!=revs->list;p=p->next)
-	{
-		versp = (RCSVers *) p->data;
-
-		/* Recurse into this routine to do the branches.  This will eventually fail,
-		   but a lot later than the original implementation that blew after 988 versions */
-		branch = versp->branches->list;
-		for (q = branch->next; q != branch; q = q->next)
-			RCS_putrtree (rcs, q->key, fp, basefilename);
-	}
-	dellist(&revs);
-	fflush(fp);
-}
-
-static void putrdelta(RCSVers *vers, FILE *fp, const char *basefilename, const char *rcsfilename)
-{
-    Node *p;
-
-    /* Skip if no revision was supplied, or if it is outdated (cvs admin -o) */
-    if (vers == NULL || vers->outdated)
-		return;
-
-	p = findnode(vers->other_delta, "filename");
-	/* Skip if this version isn't part of this reverse file */
-	if(p && fncmp((const char *)p->data,basefilename))
-		return;
-
-    fprintf (fp, "\n%s\n%s %s;\n%s\t%s",
-	     vers->version, "filename", rcsfilename,
-	     RCSDATE, vers->date);
-
-    fprintf (fp, ";\t%s %s;",
-	     "state", vers->state ? vers->state : "");
-
-    putc ('\n', fp);
 }
 
 /*

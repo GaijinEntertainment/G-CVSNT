@@ -8,6 +8,7 @@ category: leak
 verdict: CONFIRMED
 fix_size_loc: 4
 behavior_change: no
+status: removed with AtomicCheckouts
 ---
 
 # `RCS_getbranch` frees its `branch` buffer only inside the `atomic_checkouts` branch, leaking on every call in the default configuration

@@ -23,7 +23,10 @@ void error(int a, int b, const char *cmd, ...)
   va_end(va);
   fprintf(stderr, "error %d, <%s>\n", b, line);
   if (a)
+  {
+    rcs_cleanup(0);
     exit(1);
+  }
 }
 
 char *Make_Date (char *rawdate)
@@ -138,7 +141,7 @@ void tm_to_rcsdiff(char *dest, const struct tm *source)
 
 int annotate_width = 8;
 
-int trace = 0, noexec = 0, atomic_checkouts = 0, allow_trace = 0, quiet = 0;
+int trace = 0, noexec = 0, allow_trace = 0, quiet = 0;
 #ifdef SERVER_SUPPORT
 int server_active = 0;
 #endif
@@ -187,8 +190,7 @@ char *remote_host_name = NULL; char hostname[] = "localhost";
 int start_recursion(FILEPROC fileproc, FILESDONEPROC filesdoneproc, PREDIRENTPROC predirentproc, DIRENTPROC direntproc, DIRLEAVEPROC dirleaveproc, void *callerdat, int argc, char **argv, int local, int which, int aflag, int readlock, const char *update_preload, const char *update_repository, int dosrcs, PERMPROC permproc, const char *tag){return 0;}
 /*int do_unlock_file(size_t lockId){return 0;}
 size_t do_lock_file(const char *file, const char *repository, int write, int wait){return 1;}
-int do_modified(size_t lockId, const char *version, const char *oldversion, const char *branch, char type){return 0;}
-int do_lock_version(size_t lockId, const char *branch, char **version){return 0;}*/
+*/
 
 cvsroot *current_parsed_root = NULL;
 bool is_session_blob_reference_data(const void *data, size_t len){return false;}
