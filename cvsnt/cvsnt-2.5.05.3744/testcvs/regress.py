@@ -1263,6 +1263,78 @@ def t_blob_download_failure_reported(r):
     check(not got, "files arrived from a dead blob server: %r" % got)
 
 
+@xfail("a blob endpoint that accepts the connection and sends no greeting fails the file; the client hangs up first",
+       "the client waits for the greeting of a silent blob endpoint with the 30-minute data timeout")
+def t_blob_greeting_timeout(r):
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = thread = None
+    connection_threads = []
+    client_closed_first = []
+    try:
+        imp = os.path.join(r.root, "impgreet")
+        os.makedirs(imp)
+        with open(os.path.join(imp, "b.dat"), "wb") as f:
+            f.write(bytes(range(256)))
+        r.cvs(["import", "-kB", "-m", "i", "mgreet", "VENDOR", "REL0"], cwd=imp)
+
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        s.settimeout(0.2)
+        port = s.getsockname()[1]
+
+        def wait_for_close(conn):
+            with conn:
+                conn.settimeout(90)
+                try:
+                    client_closed_first.append(conn.recv(1) == b"")
+                except socket.timeout:
+                    client_closed_first.append(False)
+                except OSError:
+                    client_closed_first.append(True)
+
+        def accept_connections():
+            while True:
+                try:
+                    conn, _ = s.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                worker = threading.Thread(target=wait_for_close, args=(conn,), daemon=True)
+                worker.start()
+                connection_threads.append(worker)
+
+        thread = threading.Thread(target=accept_connections, daemon=True)
+        thread.start()
+
+        env = {"CVS_BLOBS_URL": "127.0.0.1@%d" % port, "CVS_BLOB_DOWNLOAD_THREADS": "1", "CVS_ENCRYPT_BLOBS": "OFF"}
+        shim = PserverShim(r.repo.replace(os.sep, "/"))
+        rc, out = run(["-f", "-d", shim.root(), "checkout", "mgreet"], cwd=r.wc, expect_ok=False, env=env)
+    finally:
+        try:
+            if shim is not None:
+                run(["-f", "-d", shim.root(), "logout"], cwd=r.wc, expect_ok=False, env=env)
+                shim.close()
+        finally:
+            master.close()
+            if s is not None:
+                s.close()
+            if thread is not None:
+                thread.join()
+            for worker in connection_threads:
+                worker.join()
+    check_eq(rc, 1, "status of a checkout with a silent blob endpoint (output:" + chr(10) + out + ")")
+    check("1 binary file(s) were not transferred" in out,
+          "no summary line for the file that did not arrive:" + chr(10) + out)
+    check(client_closed_first, "no connection to the silent blob endpoint:" + chr(10) + out)
+    check(all(client_closed_first),
+          "the client must give up a silent endpoint itself, not wait until the endpoint closes: %r" % client_closed_first + chr(10) + out)
+
+
 @test("a commit of a -kB file goes over the CVS connection when the blob server is dead")
 def t_blob_upload_fallback(r):
     master = _reserve_master_blob_port()
