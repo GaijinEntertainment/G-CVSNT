@@ -3144,6 +3144,103 @@ def t_large_deltas(r):
     check(read(path) == body + "rev 3\n", "wrong content after update -A:\n" + out)
 
 
+def _write_long_rcs(path, count):
+    from datetime import datetime, timedelta
+
+    name = os.path.basename(path)[:-2]
+    start = datetime(2001, 1, 1)
+    with open(path, "wb") as f:
+        f.write(b"head\t1.%d;\naccess;\nsymbols;\nlocks; strict;\ncomment\t@# @;\n\n" % count)
+        for k in range(count, 0, -1):
+            date = (start + timedelta(hours=k - 1)).strftime("%Y.%m.%d.%H.%M.%S")
+            next_rev = "1.%d" % (k - 1) if k > 1 else ""
+            node = ("\n1.%d\ndate\t%s;\tauthor test;\tstate Exp;\n"
+                    "branches;\nnext\t%s;\ndeltatype\ttext;\nkopt\tkv;\n"
+                    "permissions\t666;\ncommitid\t%016x;\nfilename\t%s;\n"
+                    % (k, date, next_rev, 0x1000000000 + k, name))
+            f.write(node.encode("ascii"))
+        f.write(b"\n\ndesc\n@@\n")
+        for k in range(count, 0, -1):
+            delta = b"" if k == count else b"d1 1\na1 1\n"
+            f.write(b"\n\n1.%d\nlog\n@r%d\n@\ntext\n@%srev %d\n@\n" % (k, k, delta, k))
+
+
+@test("a no-change update reads only the head of a long delta tree")
+def t_lazy_deltas(r):
+    module = os.path.join(r.repo, "m")
+    os.makedirs(module)
+    _write_long_rcs(os.path.join(module, "big.txt,v"), 3000)
+    r.cvs(["-f", "checkout", "m"])
+    wc = os.path.join(r.wc, "m")
+    if not check_eq(read(os.path.join(wc, "big.txt")), "rev 3000\n", "checkout of 3000 revisions"):
+        return
+    entry = entries_of(wc).get("big.txt", "")
+    if not check(entry.startswith("/big.txt/1.3000/"), "expected big.txt at 1.3000, got %r" % entry):
+        return
+
+    before = _snapshot_files(os.path.join(wc, "big.txt"), os.path.join(module, "big.txt,v"))
+    rc, out = r.cvs(["-f", "-ttt", "update", "big.txt"], cwd=wc, expect_ok=False)
+    _check_files_unchanged(before, "traced update", out)
+    lines = out.splitlines()
+    trace = re.compile(r"\d\d:\d\d:\d\d:   -> rcsbuf_(open|fill)\((.*)\)")
+    opened = None
+    reading_big = False
+    fills = 0
+    for i, line in enumerate(lines):
+        match = trace.fullmatch(line)
+        if not match:
+            continue
+        if match.group(1) == "open":
+            reading_big = re.search(r"(?:^|[/\\])big\.txt,v$", match.group(2)) is not None
+            if reading_big and opened is None:
+                opened = i
+        elif reading_big:
+            fills += 1
+
+    start = opened or 0
+    details = "%d rcsbuf_fill calls\n%s" % (fills, "\n".join(lines[start:start + 41]))
+    check(rc == 0, "update exited with %d, %s" % (rc, details))
+    check_eq(entries_of(wc).get("big.txt"), entry, "big.txt entry after traced update:\n" + details)
+    if not check(opened is not None, "missing rcsbuf_open for big.txt,v, " + details):
+        return
+    check(fills >= 1, "expected at least one fill, " + details)
+    check(fills <= 2, "expected at most two fills, " + details)
+
+    r.cvs(["-f", "log", "big.txt"], cwd=wc)
+    _damage_delta(os.path.join(module, "big.txt,v"), "1.1")
+    before = _snapshot_files(os.path.join(wc, "big.txt"), os.path.join(module, "big.txt,v"))
+    rc, out = r.cvs(["-f", "update", "big.txt"], cwd=wc, expect_ok=False)
+    _check_files_unchanged(before, "update after damage to 1.1", out)
+    check("not in the expected place" not in out and
+          not any("big.txt,v" in line and "error" in line.lower() for line in out.splitlines()),
+          "update reported an error after damage to 1.1:\n" + out)
+    check(rc == 0, "update exited with %d after damage to 1.1:\n%s" % (rc, out))
+    path = os.path.join(wc, "big.txt")
+    if check(os.path.isfile(path), "update removed big.txt after damage to 1.1:\n" + out):
+        check_eq(read(path), "rev 3000\n", "big.txt after update with damage to 1.1:\n" + out)
+    check_eq(entries_of(wc).get("big.txt"), entry, "big.txt entry after update with damage to 1.1:\n" + out)
+    rc, out = r.cvs(["-f", "log", "big.txt"], cwd=wc, expect_ok=False)
+    _check_damaged_failure(rc, out, "log after damage to 1.1", "big.txt,v")
+    _damage_delta(os.path.join(module, "big.txt,v"), "1.2999")
+    before = _snapshot_files(path, os.path.join(module, "big.txt,v"))
+    rc, out = r.cvs(["-f", "update", "big.txt"], cwd=wc, expect_ok=False)
+    _check_files_unchanged(before, "update after damage to 1.1 and 1.2999", out)
+    check("not in the expected place" not in out and
+          not any("big.txt,v" in line and "error" in line.lower() for line in out.splitlines()),
+          "update reported an error after damage to 1.1 and 1.2999:\n" + out)
+    check(rc == 0, "update exited with %d after damage to 1.1 and 1.2999:\n%s" % (rc, out))
+    if check(os.path.isfile(path), "update removed big.txt after damage to 1.1 and 1.2999:\n" + out):
+        check_eq(read(path), "rev 3000\n", "big.txt after update with damage to 1.1 and 1.2999:\n" + out)
+    check_eq(entries_of(wc).get("big.txt"), entry, "big.txt entry after update with damage to 1.1 and 1.2999:\n" + out)
+
+    _damage_delta(os.path.join(module, "big.txt,v"), "1.3000")
+    before = _snapshot_files(path, os.path.join(module, "big.txt,v"))
+    rc, out = r.cvs(["-f", "update", "big.txt"], cwd=wc, expect_ok=False)
+    _check_damaged_failure(rc, out, "update after damage to 1.3000", "big.txt,v")
+    _check_files_unchanged(before, "update after damage to 1.3000", out)
+    check_eq(entries_of(wc).get("big.txt"), entry, "big.txt entry after update with damage to 1.3000:\n" + out)
+
+
 def main():
     global CVS, LIBDIR, VERBOSE, CURRENT, PASSED
 
