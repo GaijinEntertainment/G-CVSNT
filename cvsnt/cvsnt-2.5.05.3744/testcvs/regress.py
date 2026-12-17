@@ -502,7 +502,7 @@ def t_lock_wait_then_obtain(r):
     except (ConnectionRefusedError, FileNotFoundError):
         print("          (skipped: no lock server on the default endpoint)")
         return
-    _append_cvsroot(r, "config", "LockServer=127.0.0.1:2402" + chr(10))
+    _append_cvsroot(r, "config", "LockServer=127.0.0.1:2402" + chr(10) + "ReadLocks=yes" + chr(10))
     root = r.repo.replace(os.sep, "/")
     f = s.makefile("rwb", buffering=0)
 
