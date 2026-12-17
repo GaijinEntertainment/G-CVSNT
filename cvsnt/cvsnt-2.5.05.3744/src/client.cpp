@@ -2179,7 +2179,7 @@ static void update_entries (char *data_arg, List *ent_list, char *short_pathname
     xfree (entries_line);
 }
 
-void add_download_queue(const char *message, const char *filename, const char *encoded_hash, const char *file_mode, time_t timestamp, bool no_write);
+bool add_download_queue(const char *message, const char *filename, const char *encoded_hash, const char *file_mode, time_t timestamp, bool no_write);
 bool blob_downloaded_no_write = false;
 
 int blob_concurrency_download_level = -1;
@@ -2545,10 +2545,11 @@ static void update_blob_ref_entries (char *data_arg, List *ent_list, char *short
       return;
     }
 
-    add_download_queue(short_pathname, filename, blob_ref+hash_type_magic_len,
+    if (!add_download_queue(short_pathname, filename, blob_ref+hash_type_magic_len,
       stored_mode ? stored_mode : mode_string,
       file_mtime,
-      blob_downloaded_no_write);
+      blob_downloaded_no_write))
+      goto discard_file_and_return;
 
     /* This is after we have read the file from the net (a change
        from previous versions, where the server would send us
@@ -5690,6 +5691,8 @@ bool send_blob_file_direct(const char *file, char *hash_encoded, bool blob_binar
   init_blob_hash_context(hctx, sizeof(hctx));
   char bufIn[128<<10];
   FILE* rf = fopen(file, "rb");
+  if (!rf)
+    error(1, errno, "cannot open %s", file);
   std::vector<char> blob;blob.resize(fsz); size_t dataWritten = 0;
   StreamStatus st = compress_lambda(
     [&](const char *&src, size_t &src_pos, size_t &src_size)

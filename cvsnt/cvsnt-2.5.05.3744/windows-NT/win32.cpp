@@ -93,6 +93,7 @@ static struct { DWORD err; int dos;} errors[] =
         {  ERROR_CURRENT_DIRECTORY,      EACCES    },  /* 16 */
         {  ERROR_NOT_SAME_DEVICE,        EXDEV     },  /* 17 */
         {  ERROR_NO_MORE_FILES,          ENOENT    },  /* 18 */
+        {  ERROR_SHARING_VIOLATION,      EACCES    },  /* 32 */
         {  ERROR_LOCK_VIOLATION,         EACCES    },  /* 33 */
         {  ERROR_BAD_NETPATH,            ENOENT    },  /* 53 */
         {  ERROR_NETWORK_ACCESS_DENIED,  EACCES    },  /* 65 */

@@ -18,6 +18,7 @@ Exit status is 0 if every test passed.
 
 import argparse
 import contextlib
+import errno
 import hashlib
 import os
 import re
@@ -138,6 +139,11 @@ class PserverShim:
             p.stdin.close()
 
         threading.Thread(target=to_server, daemon=True).start()
+        self._pump(p, conn)
+        p.wait()
+        conn.close()
+
+    def _pump(self, p, conn):
         try:
             while True:
                 data = p.stdout.read1(65536)
@@ -146,8 +152,6 @@ class PserverShim:
                 conn.sendall(data)
         except OSError:
             p.kill()
-        p.wait()
-        conn.close()
 
 
 def write(path, text):
@@ -1225,6 +1229,312 @@ def t_blob_transfer_bad_hash(r):
           "Blob-transfer of content under another hash was not refused:\n%s" % out)
     created = sorted(p for p in snapshot() - before if os.path.isfile(p))
     check(not created, "Blob-transfer under another hash left files: %r" % created)
+
+
+def _reserve_master_blob_port():
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", 2403))
+    except OSError as e:
+        s.close()
+        if e.errno == errno.EADDRINUSE or getattr(e, "winerror", None) in (10013, 10048):
+            return None
+        raise
+    return s
+
+
+@test("a checkout whose blob downloads fail ends with an error status and says how many files it did not get")
+def t_blob_download_failure_reported(r):
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = thread = None
+    try:
+        n = 40
+        imp = os.path.join(r.root, "impblobs")
+        os.makedirs(imp)
+        for i in range(n):
+            with open(os.path.join(imp, "b%02d.dat" % i), "wb") as f:
+                f.write(bytes([i]) * 300 + bytes(range(256)))
+        r.cvs(["import", "-kB", "-m", "i", "mb", "VENDOR", "REL0"], cwd=imp)
+
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        s.settimeout(0.2)
+        port = s.getsockname()[1]
+        connections = 0
+
+        def accept_connections():
+            nonlocal connections
+            while True:
+                try:
+                    conn, _ = s.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                connections += 1
+                conn.close()
+
+        thread = threading.Thread(target=accept_connections, daemon=True)
+        thread.start()
+
+        shim = PserverShim(r.repo.replace(os.sep, "/"))
+        rc, out = run(["-f", "-d", shim.root(), "checkout", "mb"], cwd=r.wc, expect_ok=False,
+                      env={"CVS_BLOBS_URL": "127.0.0.1@%d" % port, "CVS_BLOB_DOWNLOAD_THREADS": "4", "CVS_ENCRYPT_BLOBS": "OFF"})
+    finally:
+        try:
+            if shim is not None:
+                run(["-f", "-d", shim.root(), "logout"], cwd=r.wc, expect_ok=False,
+                    env={"CVS_BLOBS_URL": "127.0.0.1@%d" % port, "CVS_BLOB_DOWNLOAD_THREADS": "4", "CVS_ENCRYPT_BLOBS": "OFF"})
+                shim.close()
+        finally:
+            master.close()
+            if s is not None:
+                s.close()
+            if thread is not None:
+                thread.join()
+    check_eq(rc, 1, "status of a checkout with a dead blob server (output:" + chr(10) + out + ")")
+    check("%d binary file(s) were not transferred" % n in out,
+          "no summary line for the files that did not arrive:" + chr(10) + out)
+    tried = len(set(re.findall(r"ERROR: can't download (\S+) <", out)))
+    check(16 <= tried <= 19,
+          "%d files tried; 4 workers must go on after a failed file and stop after 16:" % tried + chr(10) + out)
+    check(connections >= tried,
+          "%d connections to the blob endpoint for %d failed files; each file must ask the endpoint again:" % (connections, tried) + chr(10) + out)
+    mb = os.path.join(r.wc, "mb")
+    got = sorted(f for f in os.listdir(mb) if f.endswith(".dat")) if os.path.isdir(mb) else []
+    check(not got, "files arrived from a dead blob server: %r" % got)
+
+
+@test("a commit of a -kB file goes over the CVS connection when the blob server is dead")
+def t_blob_upload_fallback(r):
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = None
+    try:
+        r.import_tree("mu", {"a.txt": "one" + chr(10)})
+        seed = os.path.join(r.root, "impseed")
+        os.makedirs(seed)
+        with open(os.path.join(seed, "s.dat"), "wb") as f:
+            f.write(bytes(range(256)))
+        r.cvs(["import", "-kB", "-m", "seed", "seed", "VENDOR", "REL0"], cwd=seed)
+        wcroot = os.path.join(r.root, "pswc")
+        os.makedirs(wcroot)
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        dead = s.getsockname()[1]
+        env = {"CVS_BLOBS_URL": "127.0.0.1@%d" % dead, "CVS_BLOB_DOWNLOAD_THREADS": "4", "CVS_ENCRYPT_BLOBS": "OFF"}
+
+        shim = PserverShim(r.repo.replace(os.sep, "/"))
+        rc, out = run(["-f", "-d", shim.root(), "checkout", "mu"], cwd=wcroot, expect_ok=False, env=env)
+        if not check_eq(rc, 0, "checkout over :pserver: failed:" + chr(10) + out):
+            return
+        wc = os.path.join(wcroot, "mu")
+        files = {"u%d.dat" % i: bytes([i]) * 300 + bytes(range(256)) for i in range(3)}
+        for name, data in files.items():
+            with open(os.path.join(wc, name), "wb") as f:
+                f.write(data)
+        run(["-f", "add", "-kB"] + list(files), cwd=wc, env=env)
+        rc, out = run(["-f", "commit", "-m", "bin"], cwd=wc, expect_ok=False, env=env)
+        check_eq(rc, 0, "status of the commit with a dead blob server (output:" + chr(10) + out + ")")
+        check("can't upload file" in out,
+              "the pre-send did not fail, so the test did not use the fallback; is a blob server on 127.0.0.1:2403?" + chr(10) + out)
+    finally:
+        try:
+            if shim is not None:
+                run(["-f", "-d", shim.root(), "logout"], cwd=wcroot, expect_ok=False, env=env)
+                shim.close()
+        finally:
+            master.close()
+            if s is not None:
+                s.close()
+
+    local = os.path.join(r.root, "local")
+    os.makedirs(local)
+    r.cvs(["checkout", "mu"], cwd=local)
+    for name, data in files.items():
+        path = os.path.join(local, "mu", name)
+        if check(os.path.isfile(path), name + " missing from local checkout"):
+            with open(path, "rb") as f:
+                check_eq(f.read(), data, name + " content after local checkout")
+
+
+@test("an update that cannot remove a busy -kB file keeps its old revision in CVS/Entries")
+def t_blob_update_busy_file(r):
+    if sys.platform != "win32":
+        print("          (skipped: an open file can be removed on this system)")
+        return
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = thread = None
+    try:
+        payload1 = bytes(range(256))
+        payload2 = b"B" * 300 + payload1
+        imp = os.path.join(r.root, "impblobs")
+        os.makedirs(imp)
+        with open(os.path.join(imp, "busy.dat"), "wb") as f:
+            f.write(payload1)
+        r.cvs(["import", "-kB", "-n", "-m", "i", "mk"], cwd=imp)
+
+        wc = r.checkout("mk")
+        path = os.path.join(wc, "busy.dat")
+        wc2root = os.path.join(r.root, "wc2")
+        os.makedirs(wc2root)
+        r.cvs(["checkout", "mk"], cwd=wc2root)
+        wc2 = os.path.join(wc2root, "mk")
+        with open(os.path.join(wc2, "busy.dat"), "wb") as f:
+            f.write(payload2)
+        r.cvs(["commit", "-m", "second", "busy.dat"], cwd=wc2)
+
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        s.settimeout(0.2)
+        port = s.getsockname()[1]
+        connections = 0
+
+        def accept_connections():
+            nonlocal connections
+            while True:
+                try:
+                    conn, _ = s.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                connections += 1
+                conn.close()
+
+        thread = threading.Thread(target=accept_connections, daemon=True)
+        thread.start()
+
+        env = {"CVS_BLOBS_URL": "127.0.0.1@%d" % port, "CVS_BLOB_DOWNLOAD_THREADS": "4", "CVS_ENCRYPT_BLOBS": "OFF"}
+        shim = PserverShim(r.repo.replace(os.sep, "/"))
+        with open(path, "rb"):
+            rc, out = run(["-f", "-d", shim.root(), "update"], cwd=wc, expect_ok=False, env=env)
+    finally:
+        try:
+            if shim is not None:
+                run(["-f", "-d", shim.root(), "logout"], cwd=r.wc, expect_ok=False, env=env)
+                shim.close()
+        finally:
+            master.close()
+            if s is not None:
+                s.close()
+            if thread is not None:
+                thread.join()
+
+    check_eq(rc, 1, "status of an update with a busy file:\n" + out)
+    check_eq(connections, 0, "the client asked the blob endpoint for a file that it could not replace")
+    check("1 binary file(s) were not transferred" in out, "no summary line for busy.dat:\n" + out)
+    check(any("cannot replace" in line and "busy.dat" in line for line in out.splitlines()), "update did not name busy.dat:\n" + out)
+    entry = entries_of(wc).get("busy.dat", "")
+    check(entry.startswith("/busy.dat/1.1/"), "wrong CVS/Entries revision for busy.dat: " + entry)
+    with open(path, "rb") as f:
+        check_eq(f.read(), payload1, "busy.dat content after update")
+
+
+class _HoldingShim(PserverShim):
+    def __init__(self, repo, release):
+        self.release = release
+        self.released_before_cut = False
+        super().__init__(repo)
+
+    def _pump(self, p, conn):
+        def cut_connection():
+            self.released_before_cut = self.release.wait(60)
+            with contextlib.suppress(OSError):
+                conn.shutdown(socket.SHUT_RDWR)
+            conn.close()
+
+        threading.Thread(target=cut_connection, daemon=True).start()
+        pending = b""
+        saw_blob = False
+        try:
+            while True:
+                data = p.stdout.read1(65536)
+                if not data:
+                    break
+                pending += data
+                if b"Blob-ref " in pending or b"Blob-ref-created " in pending:
+                    saw_blob = True
+                if saw_blob and pending.endswith(b"ok\n"):
+                    end = len(pending) - 3
+                else:
+                    end = pending.rfind(b"\n") + 1
+                if end:
+                    conn.sendall(pending[:end])
+                    pending = pending[end:]
+        except OSError:
+            while p.stdout.read1(65536):
+                pass
+
+
+_FATAL_EXIT_NAME = "a fatal error while blob workers wait ends with status 1, not a crash"
+@test(_FATAL_EXIT_NAME)
+def t_blob_fatal_exit_with_workers(r):
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    s = shim = thread = None
+    connections = []
+    release = threading.Event()
+    try:
+        imp = os.path.join(r.root, "impblobs")
+        os.makedirs(imp)
+        for i in range(8):
+            with open(os.path.join(imp, "b%02d.dat" % i), "wb") as f:
+                f.write(bytes([i]) * 64 + bytes(range(256)))
+        r.cvs(["import", "-kB", "-m", "i", "mf", "VENDOR", "REL0"], cwd=imp)
+
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        s.settimeout(0.2)
+        port = s.getsockname()[1]
+
+        def accept_connections():
+            while True:
+                try:
+                    conn, _ = s.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                connections.append(conn)
+                if len(connections) == 1:
+                    release.set()
+
+        thread = threading.Thread(target=accept_connections, daemon=True)
+        thread.start()
+
+        env = {"CVS_BLOBS_URL": "127.0.0.1@%d" % port, "CVS_BLOB_DOWNLOAD_THREADS": "4", "CVS_ENCRYPT_BLOBS": "OFF"}
+        shim = _HoldingShim(r.repo.replace(os.sep, "/"), release)
+        rc, out = run(["-f", "-d", shim.root(), "checkout", "mf"], cwd=r.wc, expect_ok=False, env=env)
+    finally:
+        if shim is not None:
+            with contextlib.suppress(Exception):
+                run(["-f", "-d", shim.root(), "logout"], cwd=r.wc, expect_ok=False, env=env)
+            shim.close()
+        if s is not None:
+            s.close()
+        if thread is not None:
+            thread.join()
+        for conn in connections:
+            conn.close()
+        master.close()
+    check(shim.released_before_cut, "no blob worker connected before the checkout was cut:" + chr(10) + out)
+    check_eq(rc, 1, "status of a checkout cut while blob workers wait (output:" + chr(10) + out + ")")
+    check(re.search(r"end of file from server|reading from server", out) is not None, "missing server disconnect diagnostic (output:" + chr(10) + out + ")")
+    check("terminat" not in out, "checkout reported abnormal termination:" + chr(10) + out)
 
 
 _BLOB_NO_STORE = "a Blob-transfer into a repository with no blobs/ directory stores the blob"

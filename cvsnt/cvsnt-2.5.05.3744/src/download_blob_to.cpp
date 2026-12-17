@@ -11,10 +11,16 @@
 #include "blob_network_processor.h"
 #include "../ca_blobs_fs/streaming_blobs.h"
 
+#include <errno.h>
 #include "error.h"
 extern int change_mode(const char *filename, const char *mode_string, int respect_umask);
 extern void change_utime(const char* filename, time_t timestamp);
 extern int unlink_file(const char* filename);
+#ifdef _WIN32
+extern int rename_in_use;
+#else
+static const int rename_in_use = 0;
+#endif
 
 struct BlobTask
 {
@@ -34,7 +40,6 @@ static bool process_blob_task(BlobNetworkProcessor *download_processor, BlobNetw
   return upload_blob_ref_file(upload_processor, task);
 }
 
-static std::atomic<int> hasErrors;
 extern void cvs_flusherr();
 
 template <typename T>
@@ -51,6 +56,8 @@ struct atomic_wrapper
   atomic_wrapper& operator=(const T& other) { _a = other; return *this; }
 };
 
+static std::atomic<bool> blob_workers_started{false};
+
 struct BackgroundProcessor:public UrlProvider
 {
   bool demandAuth() const override;
@@ -66,13 +73,14 @@ struct BackgroundProcessor:public UrlProvider
   }
   void finishDownloads()
   {
-    if (hasErrors.load())
-    {
-      queue.cancel();
-      cvs_flusherr();
-      error_exit();
-    }
     queue.finishWork();
+    blob_workers_started.store(false);
+    const int notDone = queuedDownloads - doneDownloads.load();
+    if (notDone == 0)
+      return;
+    error(0, 0, "%d binary file(s) were not transferred, see the errors above. Run the command again to get the missing files.", notDone);
+    cvs_flusherr();
+    error_exit();
   }
 
   bool is_inited() const {return !download_clients.empty();}
@@ -82,13 +90,18 @@ struct BackgroundProcessor:public UrlProvider
   static void processor_thread_loop(BackgroundProcessor *processors, BlobNetworkProcessor *download_processor, BlobNetworkProcessor *upload_processor)
   {
     BlobTask task;
-    while (hasErrors.load() == 0 && processors->queue.wait_and_pop(task))
-      hasErrors.fetch_or(process_blob_task(download_processor, upload_processor, task) ? 0 : 1);
+    while (processors->failedTasks.load() < max_failed_tasks && processors->queue.wait_and_pop(task))
+    {
+      if (!process_blob_task(download_processor, upload_processor, task))
+        processors->failedTasks.fetch_add(task.type == BlobTask::Type::Download ? 1 : max_failed_tasks);
+      else if (task.type == BlobTask::Type::Download)
+        processors->doneDownloads.fetch_add(1);
+    }
   }
-  void emplace(BlobTask &&task)
+  bool emplace(BlobTask &&task)
   {
     if (!is_inited())
-      return;
+      return true;
     if (threads.empty())
     {
       if (!process_blob_task(download_clients[0].get(), upload_clients[0].get(), task))
@@ -107,7 +120,14 @@ struct BackgroundProcessor:public UrlProvider
       //  While not a big deal, is still not that easy task
       // so we use simplest solution - we simply kill old binary file. It can also be renamed, but better to not bother
       if (task.type == BlobTask::Type::Download)
-        unlink_file(task.filename.c_str());
+      {
+        ++queuedDownloads;
+        if (unlink_file(task.filename.c_str()) != 0 && errno != ENOENT && rename_in_use == 0)
+        {
+          error(0, errno, "cannot replace %s; it keeps its old revision", task.message.c_str());
+          return false;
+        }
+      }
       else
       {
         //we preferrably lock file (by opening file handler) to prevent changing during commit
@@ -115,11 +135,15 @@ struct BackgroundProcessor:public UrlProvider
       }
       queue.emplace(std::move(task));
     }
+    return true;
   }
   concurrent_queue<BlobTask> queue;
   std::vector<std::unique_ptr<BlobNetworkProcessor>> download_clients;//soa
   std::vector<std::unique_ptr<BlobNetworkProcessor>> upload_clients;//soa
   std::vector<std::thread> threads;//soa
+  std::atomic<int> failedTasks{0}, doneDownloads{0};
+  int queuedDownloads = 0;
+  static const int max_failed_tasks = 16;
 
   std::string base_repo;
   protected:
@@ -287,6 +311,8 @@ void BackgroundProcessor::init()
   for (auto &cli : upload_clients)
     cli.reset(get_kv_processor(*this, -1));
 
+  if (threads_count > 0)
+    blob_workers_started.store(true);
   for (int ti = 0; ti < threads_count; ++ti)
     threads.emplace_back(std::thread(processor_thread_loop, this, download_clients[ti].get(), upload_clients[ti].get()));
 }
@@ -331,7 +357,7 @@ bool cur_dir_being_downloaded_to()
   return ret;
 }
 
-void add_download_queue(const char *message, const char *filename, const char *encoded_hash, const char *file_mode, time_t timestamp, bool no_write)
+bool add_download_queue(const char *message, const char *filename, const char *encoded_hash, const char *file_mode, time_t timestamp, bool no_write)
 {
   if (!processor)
   {
@@ -340,8 +366,14 @@ void add_download_queue(const char *message, const char *filename, const char *e
   }
   char *cdir = xgetwd();
   download_dirs.emplace(cdir);
-  processor->emplace(BlobTask{message, cdir, filename, encoded_hash, file_mode, timestamp, false, no_write, BlobTask::Type::Download});
+  const bool queued = processor->emplace(BlobTask{message, cdir, filename, encoded_hash, file_mode, timestamp, false, no_write, BlobTask::Type::Download});
   blob_free(cdir);
+  return queued;
+}
+
+bool blob_workers_running ()
+{
+  return blob_workers_started.load();
 }
 
 void wait_threads()
@@ -351,7 +383,7 @@ void wait_threads()
   processor.reset();
 
 }
-void rename_file (const char *from, const char *to);
+bool rename_file (const char *from, const char *to, bool fail_on_error);
 size_t get_file_size(const char* file);
 static bool validate_downloaded_blobs = true;
 char *cvs_temp_name();
@@ -362,6 +394,7 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
   std::string temp_filename = task.dirpath +"/_new_";
   temp_filename += task.filename;
   size_t readUncompressedSz = ~size_t(0);
+  bool downloaded = false;
   for (int i = 0; i < 16; ++i)//make 16 attempts
   {
 
@@ -373,7 +406,7 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
       return false;
     }
     std::string err;
-    char buf[512];
+    char buf[4096];
     caddressed_fs::DownloadBlobInfo info;
     char hashCtx[HASH_CONTEXT_SIZE];
     if (validate_downloaded_blobs)
@@ -395,7 +428,7 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
       downloadRet = false;
     }
     if (!downloadRet)
-      std::snprintf(buf, sizeof(buf), "ERROR: can't download <%.64s>, err = %s\n", task.encoded_hash.data(), err.c_str());
+      std::snprintf(buf, sizeof(buf), "ERROR: can't download %s <%.64s>, err = %s\n", task.message.c_str(), task.encoded_hash.data(), err.c_str());
     bool validated = true;
     if (downloadRet && validateHash)
     {
@@ -407,12 +440,13 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
       {
         //rename to something!
         char *tempName = cvs_temp_name();
-        rename_file(temp_filename.c_str(), tempName);
+        const bool renamed = rename_file(temp_filename.c_str(), tempName, false);
         std::snprintf(buf, sizeof(buf),
           "ERROR: downloaded hash <%.64s> is different from requested <%.64s> for <%s>.\n"
-          "File renamed to <%s>. Check it's content!!!\n",
+          "%s <%s>%s\n",
           recievedHash, task.encoded_hash.data(), task.message.c_str(),
-          tempName);
+          renamed ? "File renamed to" : "The bad download could not be renamed to", tempName,
+          renamed ? ". Check it's content!!!" : ".");
         validated = false;
       } else
       {
@@ -439,8 +473,15 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
     else
     {
       readUncompressedSz = info.realUncompressedSize;
+      downloaded = true;
       break;
     }
+  }
+  if (!downloaded)
+  {
+    char buf[4096]; std::snprintf(buf, sizeof(buf), "ERROR: can't download <%s>, all attempts failed\n", task.message.c_str());
+    cvs_outerr(buf, 0);
+    return false;
   }
   std::string fullPath = (task.dirpath+"/")+task.filename;
   {
@@ -448,7 +489,11 @@ static bool download_blob_ref_file(BlobNetworkProcessor *processor, const BlobTa
     if (status != 0)
       error (0, status, "cannot change mode of %s", task.filename.c_str());
   }
-  rename_file (temp_filename.c_str(), fullPath.c_str());
+  if (!rename_file (temp_filename.c_str(), fullPath.c_str(), false))
+  {
+    error (0, 0, "%s was not replaced, but CVS/Entries has its new revision; the new content stays in %s", fullPath.c_str(), temp_filename.c_str());
+    return false;
+  }
   change_utime(fullPath.c_str(), task.timestamp);
   if (validateHash)
   {
