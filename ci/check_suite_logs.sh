@@ -13,6 +13,9 @@ grep -E '^\s+FAIL\s' "$regress" && fail "regress.py has FAIL lines"
 if grep -v 'symlink case skipped' "$regress" | grep -Ei 'skipped.*(protocol|plugin|fork)|(protocol|plugin|fork).*skipped' ; then
   fail "regress.py skipped a protocol case; every client/server case must execute in CI"
 fi
+if grep -F '(skipped: 127.0.0.1:2403' "$regress" ; then
+  fail "regress.py skipped a blob test; port 2403 must be free in CI"
+fi
 for t in "a -ku text file checks out with every line ending encoded" \
          "binary content is detected on add and import by content, not by name" \
          "binary file survives a commit/checkout round trip byte for byte"; do
