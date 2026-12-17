@@ -7199,14 +7199,6 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
 
 	rcsbuf_setpos_to_delta_base(rcs);
 
-    /* Update delta_pos to the current position in the output file.
-       Do NOT move these statements: they must be done after fin has
-       been positioned at the old delta_pos, but before any delta
-       texts have been written to fout.  CVS_FTELL counts buffered
-       bytes, so no flush is needed first. */
-    rcs->delta_pos = CVS_FTELL (fout);
-    if (rcs->delta_pos == -1)
-		error (1, errno, "cannot ftell in RCS file %s", rcs->path);
 
     RCS_copydeltas (rcs, fout, newdtext, insertpt, compress_new_delta);
 	fflush(fout);
