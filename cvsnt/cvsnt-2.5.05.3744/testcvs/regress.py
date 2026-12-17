@@ -1553,6 +1553,105 @@ def t_blob_pull_failure_in_merge(r):
     with open(path, "rb") as f:
         check(f.read() == local, "failed update changed the local b.dat")
 
+@test("update -j of a -kB file added on a branch fails with status 1 when its blob is missing")
+def t_blob_pull_failure_in_join(r):
+    import stat
+
+    r.import_tree("m", {"a.txt": "one\n"})
+    branch = r.checkout("m")
+    r.cvs(["tag", "-b", "B"], cwd=branch)
+    r.cvs(["update", "-r", "B"], cwd=branch)
+    payload = b"".join(hashlib.sha256(struct.pack("<I", i)).digest() for i in range(2048))
+    with open(os.path.join(branch, "b.dat"), "wb") as f:
+        f.write(payload)
+    r.cvs(["add", "-kB", "b.dat"], cwd=branch)
+    blobs = os.path.join(r.repo, "blobs")
+
+    def blob_files():
+        return {os.path.join(d, n) for d, _, names in os.walk(blobs) for n in names
+                if os.path.isfile(os.path.join(d, n))}
+
+    before = blob_files()
+    r.cvs(["commit", "-m", "add b.dat on B"], cwd=branch)
+    added = blob_files() - before
+    if not check(added, "no new blob files after the branch commit"):
+        return
+    for blob in added:
+        os.chmod(blob, stat.S_IREAD | stat.S_IWRITE)
+        os.remove(blob)
+
+    trunk = _join_wc(r, "trunk")
+    rc, out = r.cvs(["-f", "update", "-j", "B"], cwd=trunk, expect_ok=False)
+    check_eq(rc, 1, "status of update -j B with a missing blob:\n" + out)
+    check(re.search(r"received .* signal", out) is None, "update -j B caught a signal:\n" + out)
+    check("cannot read blob" in out, "no blob error during update -j B:\n" + out)
+    check("could not check out b.dat" in out, "no checkout error for b.dat:\n" + out)
+    check("U b.dat" not in out.splitlines(), "update -j B reported success for b.dat:\n" + out)
+
+    path = os.path.join(trunk, "c.dat")
+    original = b"trunk" + payload
+    with open(path, "wb") as f:
+        f.write(original)
+    r.cvs(["add", "-kB", "c.dat"], cwd=trunk)
+    r.cvs(["commit", "-m", "add c.dat on trunk", "c.dat"], cwd=trunk)
+    r.cvs(["tag", "-b", "B", "c.dat"], cwd=trunk)
+    r.cvs(["update", "-r", "B", "c.dat"], cwd=branch)
+    with open(os.path.join(branch, "c.dat"), "wb") as f:
+        f.write(b"branch" + payload)
+    before = blob_files()
+    r.cvs(["commit", "-m", "change c.dat on B", "c.dat"], cwd=branch)
+    added = blob_files() - before
+    if not check(added, "no new blob files after changing c.dat on B"):
+        return
+    for blob in added:
+        os.chmod(blob, stat.S_IREAD | stat.S_IWRITE)
+        os.remove(blob)
+
+    rc, out = r.cvs(["-f", "update", "-j", "B", "c.dat"], cwd=trunk, expect_ok=False)
+    check_eq(rc, 1, "status of update -j B with a missing blob for c.dat:\n" + out)
+    check(re.search(r"received .* signal", out) is None, "update -j B caught a signal for c.dat:\n" + out)
+    check("cannot read blob" in out, "no blob error during update -j B for c.dat:\n" + out)
+    check(re.search(r"could not merge revision .* of c\.dat$", out, re.M) is not None,
+          "no merge error for c.dat:\n" + out)
+    check("U c.dat" not in out.splitlines(), "update -j B reported success for c.dat:\n" + out)
+    with open(path, "rb") as f:
+        check(f.read() == original, "failed join changed the trunk c.dat")
+
+
+@test("add of a removed -kB file fails with status 1 when its blob is missing")
+def t_blob_pull_failure_in_resurrection(r):
+    import stat
+
+    payload = b"".join(hashlib.sha256(struct.pack("<I", i)).digest() for i in range(2048))
+    imp = os.path.join(r.root, "impadd")
+    os.makedirs(imp)
+    with open(os.path.join(imp, "b.dat"), "wb") as f:
+        f.write(payload)
+    r.cvs(["import", "-kB", "-m", "i", "m", "VENDOR", "REL0"], cwd=imp)
+    wc = r.checkout("m")
+    with open(os.path.join(wc, "b.dat"), "wb") as f:
+        f.write(bytes([payload[0] ^ 1]) + payload[1:])
+    r.cvs(["commit", "-m", "second"], cwd=wc)
+    r.cvs(["remove", "-f", "b.dat"], cwd=wc)
+    r.cvs(["commit", "-m", "remove b.dat"], cwd=wc)
+
+    blobs = os.path.join(r.repo, "blobs")
+    files = [os.path.join(d, n) for d, _, names in os.walk(blobs) for n in names
+             if os.path.isfile(os.path.join(d, n))]
+    if not check(files, "no blob files after removing b.dat"):
+        return
+    for blob in files:
+        os.chmod(blob, stat.S_IREAD | stat.S_IWRITE)
+        os.remove(blob)
+
+    rc, out = r.cvs(["-f", "add", "b.dat"], cwd=wc, expect_ok=False)
+    check_eq(rc, 1, "status of add with a missing blob:\n" + out)
+    check(re.search(r"received .* signal", out) is None, "add caught a signal:\n" + out)
+    check("cannot read blob" in out, "no blob error during add:\n" + out)
+    check("could not check out b.dat" in out, "no checkout error for b.dat:\n" + out)
+    check("resurrected" not in out, "add reported b.dat as resurrected:\n" + out)
+
+
 # The blob store lives inside the repository root as <root>/blobs; CVS must
 # not treat it as a module directory.  A subdirectory called blobs further
 # down (m/blobs here) is an ordinary directory and stays visible.
