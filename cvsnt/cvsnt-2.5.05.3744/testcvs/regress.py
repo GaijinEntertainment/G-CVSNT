@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 CVS = None
 LIBDIR = None
@@ -2734,6 +2735,413 @@ def t_long_repository_path(r):
     # module-lookup guard, which names the over-long path.
     check_clean("rlog", ["Argument " + long_rel, "rlog"],
                 expect_msg="Repository path too long for module lookup")
+
+
+def _commit_revisions(r, module, name, count):
+    r.import_tree(module, {name: "rev 1\n"})
+    wc = r.checkout(module)
+    for k in range(2, count + 1):
+        write(os.path.join(wc, name), "rev %d\n" % k)
+        r.cvs(["commit", "-m", "r%d" % k, name], cwd=wc)
+    return wc
+
+
+@test("update -r of an old revision sets a sticky tag and update -A clears it")
+def t_old_sticky(r):
+    wc = _commit_revisions(r, "m", "a.txt", 12)
+    path = os.path.join(wc, "a.txt")
+    _, out = r.cvs(["update", "-r", "1.5", "a.txt"], cwd=wc)
+    check_eq(read(path), "rev 5\n", "content at 1.5:\n" + out)
+    _, out = r.cvs(["-f", "status", "a.txt"], cwd=wc)
+    check("   Sticky Tag:\t\t1.5" in out.splitlines(), "missing sticky tag 1.5:\n" + out)
+    _, out = r.cvs(["update", "-A", "a.txt"], cwd=wc)
+    check_eq(read(path), "rev 12\n", "content after update -A:\n" + out)
+    _, out = r.cvs(["-f", "status", "a.txt"], cwd=wc)
+    check("   Sticky Tag:\t\t(none)" in out.splitlines(), "sticky tag not cleared:\n" + out)
+
+
+@test("update -D gets the revision of that date")
+def t_update_date(r):
+    r.import_tree("m", {"a.txt": "rev 1\n"})
+    wc = r.checkout("m")
+    path = os.path.join(wc, "a.txt")
+    for k in range(2, 11):
+        write(path, "rev %d\n" % k)
+        r.cvs(["commit", "-m", "r%d" % k, "a.txt"], cwd=wc)
+        if k == 4:
+            time.sleep(1.1)
+            date = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()) + " UTC"
+            time.sleep(1.1)
+    _, out = r.cvs(["update", "-D", date, "a.txt"], cwd=wc)
+    check_eq(read(path), "rev 4\n", "content at %s:\n%s" % (date, out))
+
+
+@test("a branch of an old revision is checked out, committed to, and left")
+def t_old_branch(r):
+    wc = _commit_revisions(r, "m", "a.txt", 10)
+    path = os.path.join(wc, "a.txt")
+    r.cvs(["tag", "-b", "-r", "1.6", "BR", "a.txt"], cwd=wc)
+    _, out = r.cvs(["update", "-r", "BR", "a.txt"], cwd=wc)
+    check_eq(read(path), "rev 6\n", "content at branch point:\n" + out)
+    write(path, "branch 1\n")
+    r.cvs(["commit", "-m", "branch 1", "a.txt"], cwd=wc)
+    _, out = r.cvs(["update", "-A", "a.txt"], cwd=wc)
+    check_eq(read(path), "rev 10\n", "trunk content after branch commit:\n" + out)
+    _, out = r.cvs(["update", "-r", "BR", "a.txt"], cwd=wc)
+    check_eq(read(path), "branch 1\n", "content at BR head:\n" + out)
+
+
+@test("a tag on an old revision is in the log and checks out that revision")
+def t_old_tag(r):
+    wc = _commit_revisions(r, "m", "a.txt", 10)
+    r.cvs(["tag", "-r", "1.7", "T7", "a.txt"], cwd=wc)
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=wc)
+    check("\tT7: 1.7" in out.splitlines(), "T7 missing from log:\n" + out)
+    _, out = r.cvs(["update", "-r", "T7", "a.txt"], cwd=wc)
+    check_eq(read(os.path.join(wc, "a.txt")), "rev 7\n", "content at T7:\n" + out)
+
+
+@test("a dead head removes the file and an old revision brings it back")
+def t_dead_head(r):
+    wc = _commit_revisions(r, "m", "a.txt", 6)
+    _, out = r.cvs(["checkout", "-d", "second", "m"])
+    second = os.path.join(r.wc, "second")
+    path = os.path.join(second, "a.txt")
+    check_eq(read(path), "rev 6\n", "second checkout before remove:\n" + out)
+    os.remove(os.path.join(wc, "a.txt"))
+    r.cvs(["remove", "a.txt"], cwd=wc)
+    r.cvs(["commit", "-m", "remove", "a.txt"], cwd=wc)
+    _, out = r.cvs(["update"], cwd=second)
+    check(not os.path.exists(path), "update left a.txt at dead head:\n" + out)
+    _, out = r.cvs(["update", "-r", "1.2", "a.txt"], cwd=second)
+    check_eq(read(path), "rev 2\n", "content restored at 1.2:\n" + out)
+
+
+def _snapshot_files(*paths):
+    before = {}
+    for path in paths:
+        with open(path, "rb") as f:
+            before[path] = f.read()
+    return before
+
+
+def _check_files_unchanged(before, command, out):
+    for path, data in before.items():
+        if check(os.path.isfile(path), "%s removed %s:\n%s" % (command, path, out)):
+            with open(path, "rb") as f:
+                check(f.read() == data, "%s changed %s:\n%s" % (command, path, out))
+
+
+@test("a vendor branch with two imports is the default branch")
+def t_vendor_branch(r):
+    imp = os.path.join(r.root, "imp")
+    write(os.path.join(imp, "a.txt"), "v1\n")
+    r.cvs(["-f", "import", "-m", "initial", "m", "VENDOR", "REL0"], cwd=imp)
+    write(os.path.join(imp, "a.txt"), "v2\n")
+    r.cvs(["-f", "import", "-m", "second", "m", "VENDOR", "REL1"], cwd=imp)
+    _, out = r.cvs(["-f", "checkout", "m"])
+    wc = os.path.join(r.wc, "m")
+    check_eq(read(os.path.join(wc, "a.txt")), "v2\n", "vendor checkout:\n" + out)
+    before = _snapshot_files(os.path.join(wc, "a.txt"))
+    entry = entries_of(wc).get("a.txt", "")
+    fields = entry.split("/")
+    if not check(len(fields) == 6 and fields[2] == "1.1.1.2" and fields[5] == "",
+                 "expected a.txt at 1.1.1.2 with no sticky tag, got %r" % entry):
+        return
+    _, out = r.cvs(["-f", "-q", "update"], cwd=wc)
+    _check_files_unchanged(before, "update", out)
+    check_eq(entries_of(wc).get("a.txt"), entry, "a.txt entry after update:\n" + out)
+    check("a.txt" not in out, "update reported unchanged a.txt:\n" + out)
+
+
+@test("log counts revisions and selects a range")
+def t_log_range(r):
+    wc = _commit_revisions(r, "m", "a.txt", 9)
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=wc)
+    check("total revisions: 10;" in out, "wrong revision count:\n" + out)
+    _, out = r.cvs(["-f", "log", "-r1.3:1.6", "a.txt"], cwd=wc)
+    check("selected revisions: 4\n" in out, "wrong count for 1.3:1.6:\n" + out)
+    revisions = re.findall(r"^revision (.*)$", out, re.M)
+    check_eq(revisions, ["1.6", "1.5", "1.4", "1.3"], "revisions for 1.3:1.6")
+
+
+@test("annotate names the revision of each line")
+def t_annotate_lines(r):
+    text = "a\n"
+    r.import_tree("m", {"a.txt": text})
+    wc = r.checkout("m")
+    for k, letter in enumerate("bcdefgh", 2):
+        text += letter + "\n"
+        write(os.path.join(wc, "a.txt"), text)
+        r.cvs(["commit", "-m", "r%d" % k, "a.txt"], cwd=wc)
+    _, out = r.cvs(["-f", "annotate", "a.txt"], cwd=wc)
+    lines = re.findall(r"^(\d+(?:\.\d+)+) +\(.*?\): (.*)$", out, re.M)
+    expected = [("1.%d" % k, line) for k, line in enumerate(text.splitlines(), 1)]
+    check_eq(lines, expected, "annotate lines:\n" + out)
+
+
+@test("diff between two old revisions")
+def t_old_diff(r):
+    wc = _commit_revisions(r, "m", "a.txt", 10)
+    rc, out = r.cvs(["-f", "diff", "-r", "1.2", "-r", "1.8", "a.txt"], cwd=wc, expect_ok=False)
+    check_eq(rc, 1, "diff exit status:\n" + out)
+    lines = out.splitlines()
+    check("< rev 2" in lines and "> rev 8" in lines, "wrong diff for 1.2 and 1.8:\n" + out)
+
+
+@test("an update with no change over the server, then a commit from another copy")
+def t_server_update(r):
+    wc = _commit_revisions(r, "m", "a.txt", 15)
+    with _pserver_root(r) as root:
+        remote = os.path.join(r.root, "remote")
+        _, out = run(["-d", root, "checkout", "-d", "remote", "m"], cwd=r.root)
+        path = os.path.join(remote, "a.txt")
+        check_eq(read(path), "rev 15\n", "server checkout:\n" + out)
+        before = _snapshot_files(path)
+        entry = entries_of(remote)["a.txt"]
+        _, out = run(["-f", "-d", root, "-q", "update"], cwd=remote)
+        _check_files_unchanged(before, "server update", out)
+        check_eq(entries_of(remote).get("a.txt"), entry, "a.txt entry after server update:\n" + out)
+        check("a.txt" not in out, "server update reported unchanged a.txt:\n" + out)
+        write(os.path.join(wc, "a.txt"), "rev 16\n")
+        r.cvs(["commit", "-m", "r16", "a.txt"], cwd=wc)
+        _, out = run(["-f", "-d", root, "update"], cwd=remote)
+        check_eq(read(path), "rev 16\n", "server update after local commit:\n" + out)
+        entry = entries_of(remote).get("a.txt", "")
+        check(entry.startswith("/a.txt/1.16/"), "expected a.txt at 1.16, got %r" % entry)
+        check("P a.txt" in out.splitlines(), "server update did not patch a.txt:\n" + out)
+        check("client: refetching unpatchable files" not in out, "server update refetched a.txt:\n" + out)
+
+
+@test("admin -s, -m and -o on old revisions")
+def t_old_admin(r):
+    def content(k):
+        return "".join("line %d rev %d\n" % (i, i if i <= k else 0) for i in range(1, 9))
+
+    r.import_tree("m", {"a.txt": content(1)})
+    wc = r.checkout("m")
+    for k in range(2, 9):
+        write(os.path.join(wc, "a.txt"), content(k))
+        r.cvs(["commit", "-m", "r%d" % k, "a.txt"], cwd=wc)
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=wc)
+    author = re.search(r"author: ([^;]+);", out)
+    if not check(author is not None, "no author in log:\n" + out):
+        return
+    write(os.path.join(r.repo, "CVSROOT", "admin"), author.group(1) + "\n")
+    r.cvs(["admin", "-sStable:1.3", "a.txt"], cwd=wc)
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=wc)
+    check(re.search(r"^revision 1\.3\ndate: .*;  state: Stable\b", out, re.M) is not None,
+          "missing Stable state for 1.3:\n" + out)
+    r.cvs(["admin", "-m1.4:new message", "a.txt"], cwd=wc)
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=wc)
+    check(re.search(r"^revision 1\.4\ndate: .*\nnew message$", out, re.M) is not None,
+          "missing new message for 1.4:\n" + out)
+    r.cvs(["admin", "-o1.5", "a.txt"], cwd=wc)
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=wc)
+    check("revision 1.5" not in out.splitlines(), "log still lists 1.5:\n" + out)
+    revisions = re.findall(r"^revision (.*)$", out, re.M)
+    check_eq(revisions, ["1.8", "1.7", "1.6", "1.4", "1.3", "1.2", "1.1", "1.1.1.1"],
+             "revisions after admin -o1.5")
+    check(re.search(r"^revision 1\.3\ndate: .*;  state: Stable\b", out, re.M) is not None,
+          "lost Stable state for 1.3 after admin -o1.5:\n" + out)
+    check(re.search(r"^revision 1\.4\ndate: .*\nnew message$", out, re.M) is not None,
+          "lost new message for 1.4 after admin -o1.5:\n" + out)
+    path = os.path.join(wc, "a.txt")
+    _, out = r.cvs(["update", "-r", "1.4", "a.txt"], cwd=wc)
+    check_eq(read(path), content(4), "content at 1.4 after admin -o1.5:\n" + out)
+    _, out = r.cvs(["update", "-r", "1.2", "a.txt"], cwd=wc)
+    check_eq(read(path), content(2), "content at 1.2 after admin -o1.5:\n" + out)
+    _, out = r.cvs(["update", "-r", "1.6", "a.txt"], cwd=wc)
+    check_eq(read(path), content(6), "content at 1.6 after admin -o1.5:\n" + out)
+
+
+@test("a -k1 file resolves a missing tag to its single revision")
+def t_single_revision(r):
+    imp = tempfile.mkdtemp(dir=r.root)
+    write(os.path.join(imp, "a.txt"), "rev 1\n")
+    r.cvs(["import", "-n", "-k", "kv1", "-m", "i", "m", "VENDOR", "REL0"], cwd=imp)
+    _, out = r.cvs(["-f", "rlog", "m/a.txt"])
+    check("total revisions: 1;" in out, "expected one revision for a.txt:\n" + out)
+    _, out = r.cvs(["checkout", "m"])
+    wc = os.path.join(r.wc, "m")
+    path = os.path.join(wc, "a.txt")
+    check_eq(read(path), "rev 1\n", "single revision checkout:\n" + out)
+    os.remove(path)
+    _, out = r.cvs(["update", "-r", "NOSUCHTAG", "a.txt"], cwd=wc)
+    if not check(os.path.isfile(path), "update did not restore a.txt:\n" + out):
+        return
+    check_eq(read(path), "rev 1\n", "content at NOSUCHTAG:\n" + out)
+    _, out = r.cvs(["-f", "status", "a.txt"], cwd=wc)
+    check("   Sticky Tag:\t\tNOSUCHTAG (revision: 1.1)" in out.splitlines(),
+          "missing sticky tag NOSUCHTAG at 1.1:\n" + out)
+
+
+def _damage_delta(path, rev):
+    os.chmod(path, 0o644)
+    text = read(path)
+    node = text.index("\n%s\ndate" % rev)
+    author = text.index("author", node)
+    write(path, text[:author] + "X" + text[author + 1:])
+
+
+def _check_damaged_failure(rc, out, command, filename, message="`author' not in the expected place"):
+    check_eq(rc, 1, "%s exit status:\n%s" % (command, out))
+    check(any(filename in line and message in line for line in out.splitlines()),
+          "%s did not report '%s' for %s:\n%s" % (command, message, filename, out))
+
+
+@test("an update that meets a damaged old delta node keeps the working file")
+def t_damaged_update(r):
+    wc = _commit_revisions(r, "m", "a.txt", 2)
+    r.cvs(["checkout", "-d", "second", "m"])
+    second = os.path.join(r.wc, "second")
+    write(os.path.join(second, "a.txt"), "rev 3\n")
+    r.cvs(["commit", "-m", "r3", "a.txt"], cwd=second)
+    rcs = os.path.join(r.repo, "m", "a.txt,v")
+    _damage_delta(rcs, "1.1")
+    path = os.path.join(wc, "a.txt")
+    backup = os.path.join(wc, "CVS", ",,a.txt")
+    for attempt in (1, 2):
+        entry = entries_of(wc).get("a.txt")
+        check(entry is not None, "missing a.txt entry before update %d" % attempt)
+        before = _snapshot_files(path, rcs)
+        rc, out = r.cvs(["-f", "update"], cwd=wc, expect_ok=False)
+        _check_damaged_failure(rc, out, "update %d" % attempt, "a.txt,v")
+        check_eq(entries_of(wc).get("a.txt"), entry, "a.txt entry after update %d:\n%s" % (attempt, out))
+        _check_files_unchanged(before, "update %d" % attempt, out)
+        check(not os.path.exists(backup), "update %d left CVS/,,a.txt:\n%s" % (attempt, out))
+
+
+@test("an update that meets a damaged file with a dead head keeps the working file")
+def t_damaged_dead_head(r):
+    imp = tempfile.mkdtemp(dir=r.root)
+    write(os.path.join(imp, "a.txt"), "rev 1\n")
+    r.cvs(["import", "-n", "-m", "i", "m", "VENDOR", "REL0"], cwd=imp)
+    wc = r.checkout("m")
+    r.cvs(["checkout", "-d", "second", "m"])
+    second = os.path.join(r.wc, "second")
+    os.remove(os.path.join(second, "a.txt"))
+    r.cvs(["remove", "a.txt"], cwd=second)
+    r.cvs(["commit", "-m", "remove", "a.txt"], cwd=second)
+    attic = os.path.join(r.repo, "m", "Attic")
+    rcs = os.path.join(attic, "a.txt,v")
+    main_rcs = os.path.join(r.repo, "m", "a.txt,v")
+    if not os.path.exists(rcs) and os.path.isfile(main_rcs):
+        os.makedirs(attic, exist_ok=True)
+        os.rename(main_rcs, rcs)
+    if not check(os.path.isfile(rcs) and not os.path.exists(main_rcs), "expected a.txt,v only in the Attic"):
+        return
+    rc, out = r.cvs(["-f", "rlog", "m/a.txt"])
+    if rc != 0:
+        return
+    if not check("head: 1.2" in out.splitlines(), "expected head 1.2:\n" + out):
+        return
+    states = dict(re.findall(r"^revision ([\d.]+)\ndate: .*;  state: ([^;\n]+);", out, re.M))
+    if not check_eq(states.get("1.2"), "dead", "state of 1.2:\n" + out):
+        return
+    if not check_eq(states.get("1.1"), "Exp", "state of 1.1:\n" + out):
+        return
+    os.chmod(rcs, 0o644)
+    text = read(rcs)
+    date = text.index("\n1.1\ndate")
+    write(rcs, text[:text.index(";", date) + 1])
+    entry = entries_of(wc).get("a.txt")
+    check(entry is not None, "missing a.txt entry before update")
+    before = _snapshot_files(os.path.join(wc, "a.txt"), rcs)
+    rc, out = r.cvs(["-f", "update"], cwd=wc, expect_ok=False)
+    _check_damaged_failure(rc, out, "update", "a.txt,v", "unexpected end of file")
+    _check_files_unchanged(before, "update", out)
+    check_eq(entries_of(wc).get("a.txt"), entry, "a.txt entry after failed update:\n" + out)
+
+
+def _check_damaged_pair(r, args):
+    names = ("a.txt", "b.txt")
+    r.import_tree("m", {name: "rev 1\n" for name in names})
+    wc = r.checkout("m")
+    for name in names:
+        write(os.path.join(wc, name), "rev 2\n")
+    r.cvs(["commit", "-m", "r2"], cwd=wc)
+    _damage_delta(os.path.join(r.repo, "m", "b.txt,v"), "1.1")
+    if args[0] == "commit":
+        for name in names:
+            write(os.path.join(wc, name), "rev 3\n")
+    before = {}
+    entries = entries_of(wc)
+    for name in names:
+        check(entries.get(name) is not None, "missing %s entry before %s" % (name, args[0]))
+        before.update(_snapshot_files(os.path.join(wc, name), os.path.join(r.repo, "m", name + ",v")))
+    rc, out = r.cvs(["-f"] + args, cwd=wc, expect_ok=False)
+    _check_damaged_failure(rc, out, args[0], "b.txt,v")
+    after = entries_of(wc)
+    for name in names:
+        check_eq(after.get(name), entries.get(name), "%s entry after %s:\n%s" % (name, args[0], out))
+    _check_files_unchanged(before, args[0], out)
+
+
+@test("a tag that meets a damaged old delta node changes no file")
+def t_damaged_tag(r):
+    _check_damaged_pair(r, ["tag", "T"])
+
+
+@test("a commit that meets a damaged old delta node changes no file")
+def t_damaged_commit(r):
+    _check_damaged_pair(r, ["commit", "-m", "r3"])
+
+
+@test("a remove -f that meets a damaged old delta node keeps the working file")
+def t_damaged_remove(r):
+    wc = _commit_revisions(r, "m", "a.txt", 2)
+    rcs = os.path.join(r.repo, "m", "a.txt,v")
+    _damage_delta(rcs, "1.1")
+    entry = entries_of(wc).get("a.txt")
+    check(entry is not None, "missing a.txt entry before remove -f")
+    before = _snapshot_files(os.path.join(wc, "a.txt"), rcs)
+    rc, out = r.cvs(["-f", "remove", "-f", "a.txt"], cwd=wc, expect_ok=False)
+    _check_damaged_failure(rc, out, "remove -f", "a.txt,v")
+    _check_files_unchanged(before, "remove -f", out)
+    check_eq(entries_of(wc).get("a.txt"), entry, "a.txt entry after failed remove -f:\n" + out)
+
+
+@test("an update -ks that meets a damaged old delta node keeps the working entry")
+def t_damaged_update_ks(r):
+    wc = _commit_revisions(r, "m", "a.txt", 2)
+    r.cvs(["checkout", "-d", "second", "m"])
+    second = os.path.join(r.wc, "second")
+    write(os.path.join(second, "a.txt"), "rev 3\n")
+    r.cvs(["commit", "-m", "r3", "a.txt"], cwd=second)
+    path = os.path.join(wc, "a.txt")
+    write(path, "local edit\n")
+    rcs = os.path.join(r.repo, "m", "a.txt,v")
+    _damage_delta(rcs, "1.1")
+    entry = entries_of(wc).get("a.txt")
+    check(entry is not None, "missing a.txt entry before update -ks")
+    before = _snapshot_files(path, rcs)
+    rc, out = r.cvs(["-f", "update", "-ks"], cwd=wc, expect_ok=False)
+    _check_damaged_failure(rc, out, "update -ks", "a.txt,v")
+    _check_files_unchanged(before, "update -ks", out)
+    check_eq(entries_of(wc).get("a.txt"), entry, "a.txt entry after failed update -ks:\n" + out)
+
+
+@test("a ,v file above 8 MiB keeps working")
+def t_large_deltas(r):
+    body = "".join("line %058d\n" % i for i in range(1, 150000))
+    r.import_tree("m", {"big.txt": body + "rev 1\n"})
+    wc = r.checkout("m")
+    path = os.path.join(wc, "big.txt")
+    for k in (2, 3):
+        write(path, body + "rev %d\n" % k)
+        _, out = r.cvs(["commit", "-m", "r%d" % k, "big.txt"], cwd=wc)
+    size = os.path.getsize(os.path.join(r.repo, "m", "big.txt,v"))
+    check(size > (8 << 20), "big.txt,v is only %d bytes:\n%s" % (size, out))
+    _, out = r.cvs(["update", "-r", "1.1", "big.txt"], cwd=wc)
+    content = read(path)
+    check_eq(len(content), len(body) + len("rev 1\n"), "size at 1.1:\n" + out)
+    check(content.endswith("\nrev 1\n"), "wrong last line at 1.1:\n" + out)
+    check(content == body + "rev 1\n", "wrong content at 1.1")
+    _, out = r.cvs(["-f", "log", "big.txt"], cwd=wc)
+    check("total revisions: 4;" in out, "wrong revision count for big.txt:\n" + out)
+    _, out = r.cvs(["update", "-A", "big.txt"], cwd=wc)
+    check(read(path) == body + "rev 3\n", "wrong content after update -A:\n" + out)
 
 
 def main():
