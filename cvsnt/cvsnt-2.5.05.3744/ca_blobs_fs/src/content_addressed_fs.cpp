@@ -51,10 +51,14 @@ void set_root(context *ctx, const char *p)
 
 inline bool make_blob_dirs(std::string &fp)
 {
-  if (fp.length()<69)
+  if (fp.length()<71)
     return false;
   if (fp[fp.length()-65] != '/' || fp[fp.length()-68] != '/')
     return false;
+  const char first = fp[fp.length()-70];
+  fp[fp.length()-70] = 0;
+  blob_fileio_ensure_dir(fp.c_str());
+  fp[fp.length()-70] = first;
   fp[fp.length()-68] = 0;
   blob_fileio_ensure_dir(fp.c_str());
   fp[fp.length()-68] = '/'; fp[fp.length()-65] = 0;

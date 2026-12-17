@@ -73,6 +73,8 @@ struct rcsbuffer
 
 	/* File lock ID */
 	size_t lockId;
+	bool lock_is_write;
+	bool lock_skipped;
 
 	/* File has been read for checkout */
 	bool modified;
@@ -177,6 +179,8 @@ struct rcsnode
 	bool free_head; // true if head is alloced 
 	bool free_branch; // true if branch is alloced 
 	bool free_desc; // true if desc_ is alloced
+	bool free_symbols_data;
+	unsigned char raw_symbol_misses;
 	bool free_access; // true is access is alloced
 };
 

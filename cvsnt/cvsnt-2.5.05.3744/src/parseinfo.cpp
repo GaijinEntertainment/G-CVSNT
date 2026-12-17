@@ -165,6 +165,13 @@ int run_trigger(void *param, CALLPROC callproc)
 
    Returns 0 for success, negative value for failure.  Call
    error(0, ...) on errors in addition to the return value.  */
+static char *parsed_config_root;
+
+bool config_parsed_for (const char *cvsroot)
+{
+    return parsed_config_root != NULL && cvsroot != NULL && !fncmp (parsed_config_root, cvsroot);
+}
+
 int parse_config (const char *cvsroot)
 {
     char *infopath;
@@ -182,6 +189,7 @@ int parse_config (const char *cvsroot)
     if (parsed)
 	return 0;
     parsed = 1;
+    parsed_config_root = xstrdup (cvsroot);
 
     infopath = (char*)xmalloc (strlen (cvsroot)
 			+ sizeof (CVSROOTADM_CONFIG)
@@ -208,6 +216,7 @@ int parse_config (const char *cvsroot)
 	    /* Just a warning message; doesn't affect return
 	       value, currently at least.  */
 	    error (0, errno, "E cannot open %s", infopath);
+	    force_read_locks = 1;
 	}
 	xfree (infopath);
 	return 0;
@@ -322,6 +331,18 @@ int parse_config (const char *cvsroot)
 	    if (strcasecmp (p, "none"))
 	    	lock_server = xstrdup (p);
 	}
+	else if (strcasecmp (line, "ReadLocks") == 0)
+	{
+	    if (strcasecmp (p, "yes") == 0)
+		force_read_locks = 1;
+	    else if (strcasecmp (p, "no") == 0)
+		force_read_locks = 0;
+	    else
+	    {
+			error (0, 0, "unrecognized value '%s' for ReadLocks", p);
+			goto error_return;
+	    }
+	}
 	else if (strcasecmp (line, "LogHistory") == 0)
 	{
 	    if (strcasecmp (p, "all") != 0)
@@ -410,6 +431,7 @@ int parse_config (const char *cvsroot)
     return 0;
 
  error_return:
+	force_read_locks = 1;
 	xfree (infopath);
 	xfree (line);
     return -1;

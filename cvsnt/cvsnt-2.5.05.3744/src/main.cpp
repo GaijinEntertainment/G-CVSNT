@@ -78,7 +78,6 @@ int force_network_share = 0;
 int locale_active = 1;
 const char *force_locale = NULL;
 int read_only_server = 0;
-int atomic_checkouts = 0;
 LineType crlf_mode = CRLF_DEFAULT;
 
 #ifdef SERVER_SUPPORT
@@ -532,9 +531,6 @@ static void read_global_config(void)
 
 	if(!CGlobalSettings::GetGlobalValue("cvsnt","PServer","NoReverseDns",buffer,sizeof(buffer)))
 		no_reverse_dns = atoi(buffer);
-
-	if(!CGlobalSettings::GetGlobalValue("cvsnt","PServer","AtomicCheckouts",buffer,sizeof(buffer)))
-		atomic_checkouts = atoi(buffer);
 
 	if(!CGlobalSettings::GetGlobalValue("cvsnt","PServer","LockServer",buffer,sizeof(buffer)))
 	{
@@ -1653,6 +1649,8 @@ int main (int argc, char **argv)
 			}
 		}
 
+		read_without_lock = !force_read_locks && !(cm->attr & CVS_CMD_MODIFIES_REPOSITORY)
+			&& current_parsed_root && config_parsed_for (current_parsed_root->directory);
 		if(!err)
 			err = (*(cm->func)) (argc, argv);
 

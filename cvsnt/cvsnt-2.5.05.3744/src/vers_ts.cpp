@@ -225,7 +225,12 @@ Vers_TS *Version_TS (struct file_info *finfo, const char *options, const char *t
 	rcsdata->refcount++;
     }
     else if (finfo->repository != NULL && !current_parsed_root->isremote)
+    {
+		int saved_read_without_lock = read_without_lock;
+		read_without_lock = 0;
 		rcsdata = RCS_parse (finfo->mapped_file, finfo->repository);
+		read_without_lock = saved_read_without_lock;
+    }
     else
 		rcsdata = NULL;
 

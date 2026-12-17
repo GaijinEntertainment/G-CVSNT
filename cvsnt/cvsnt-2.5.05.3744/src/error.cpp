@@ -27,6 +27,8 @@
 extern char *strerror ();
 #endif
 
+extern bool blob_workers_running ();
+
 void error_exit ()
 {
 #ifdef SERVER_SUPPORT
@@ -52,6 +54,12 @@ void error_exit ()
 
 	CCvsgui::Close(EXIT_FAILURE);
 
+    if (blob_workers_running ())
+    {
+      fflush (stdout);
+      fflush (stderr);
+      _exit (EXIT_FAILURE);
+    }
     exit (EXIT_FAILURE);
 }
 

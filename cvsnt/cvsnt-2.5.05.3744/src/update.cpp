@@ -82,7 +82,7 @@ static int update_filesdone_proc (void *callerdat, int err,
 					 char *repository, char *update_dir,
 					 List *entries);
 static void write_letter (struct file_info *finfo, int letter);
-static void join_file (struct file_info *finfo, Vers_TS *vers_ts);
+static int join_file (struct file_info *finfo, Vers_TS *vers_ts);
 
 static const char *options;
 static const char *tag;
@@ -916,7 +916,7 @@ static int update_fileproc (void *callerdat, struct file_info *finfo)
 
     /* only try to join if things have gone well thus far */
     if (retval == 0 && join_rev1)
-		join_file (finfo, vers);
+		retval = join_file (finfo, vers);
 
     /* if this directory has an ignore list, add this file to it */
     if (ignlist && (status != T_UNKNOWN || vers->ts_user == NULL))
@@ -2331,6 +2331,11 @@ static int merge_file (struct file_info *finfo, Vers_TS *vers)
 #endif
 
 	status = checkout_file (finfo, vers, 0, 1, 1, 0, is_rcs, NULL, NULL);
+	if (status != 0)
+	{
+	    retval = 1;
+	    goto out;
+	}
 
 	/* Is there a better term than "nonmergeable file"?  What we
 	   really mean is, not something that CVS cannot or does not
@@ -2667,7 +2672,7 @@ bool bound_merge_by_bugid(RCSNode *rcs, const char *&rev1, const char *&rev2, co
  * Do all the magic associated with a file which needs to be joined
  * (-j option)
  */
-static void join_file (struct file_info *finfo, Vers_TS *vers)
+static int join_file (struct file_info *finfo, Vers_TS *vers)
 {
     char *backup = NULL;
     char *t_options;
@@ -2698,7 +2703,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 
     /* Determine if we need to do anything at all.  */
     if (vers->srcfile == NULL || vers->srcfile->path == NULL)
-		return;
+		return 0;
 
     /* If only one join revision is specified, it becomes the second
        revision.  */
@@ -2732,7 +2737,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 				branch: that case is represented by a dead rev2.  If
 				the file never existed on the branch, then we have
 				nothing to merge, so we just return.  */
-			return;
+			return 0;
 		}
 		else
 		{
@@ -2777,7 +2782,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 		{
 		    xfree(rev1);
 			xfree(rev2);
-			return;
+			return 0;
 		}
 	}
 
@@ -2794,7 +2799,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 	if (jrev1 && (rev1 == NULL || RCS_isdead (vers->srcfile, rev1)))
 	{
 		xfree (rev1);
-	    return;
+	    return 0;
 	}
 
 	/* If we are merging two revisions, then the file was removed
@@ -2835,7 +2840,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 	{
 	    if (rev1 != NULL)
 		xfree (rev1);
-	    return;
+	    return 0;
 	}
 
 	/* If the user file has been marked for addition, or has been
@@ -2862,7 +2867,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 	    if (rev1 != NULL)
 		xfree (rev1);
 
-	    return;
+	    return 0;
 	}
 
 	/* If only one join tag was specified, and the user file has
@@ -2887,7 +2892,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 	    if (rev1 != NULL)
 		xfree (rev1);
 
-	    return;
+	    return 0;
 	}
 
 	/* The user file exists and has not been modified.  Mark it
@@ -2927,7 +2932,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 	if (! really_quiet)
 	    error (0, 0, "scheduling %s for removal", fn_root(finfo->fullname));
 
-	return;
+	return 0;
     }
 
     /* If the target of the merge is the same as the working file
@@ -2937,7 +2942,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 	if (rev1 != NULL)
 	    xfree (rev1);
 	xfree (rev2);
-	return;
+	return 0;
     }
 
     /* If rev1 is dead or does not exist, then the file was added
@@ -2955,8 +2960,6 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 			xvers = Version_TS (finfo, options, jrev2, jdate2, 1, 0, 0);
 
 			options = xvers->options;
-			/* FIXME: If checkout_file fails, we should arrange to
-				return a non-zero exit status.  */
 			status = checkout_file(finfo, xvers, 1, 0, 1, 0, is_rcs, jrev1?rev1:rev2, jrev1?rev2:NULL);
 
 			options = saved_options;
@@ -2965,7 +2968,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 
 			xfree (rev1);
 			xfree (rev2);
-			return;
+			return status;
 		}
 
 		/* If we're only merging from a single branch, just take
@@ -2997,7 +3000,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 
 			xfree (rev1);
 			xfree (rev2);
-			return;
+			return 0;
 		}
 	}
 
@@ -3007,7 +3010,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
     {
 	xfree (rev1);
 	xfree (rev2);
-	return;
+	return 0;
     }
 
     /* If there is no working file, then we can't do the merge.  */
@@ -3027,7 +3030,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 
 	/* FIXME: Should we arrange to return a non-zero exit status?  */
 
-	return;
+	return 0;
     }
 
     t_options = xstrdup(vers->options);
@@ -3046,7 +3049,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 	int retcode;
 
 	if(!strcmp(vers->vn_user,"0"))
-		return; /* Should we print something here? */
+		return 0; /* Should we print something here? */
 
 	/* The file is up to date.  Need to check out the current contents.  */
 	retcode = RCS_checkout (vers->srcfile, finfo->file,
@@ -3114,7 +3117,8 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 		simple "U foo" is good here; it seems analogous to the case in
 		which the file was added on the branch in terms of what to
 		print.  */
-		write_letter (finfo, 'U');
+		if (status == 0)
+			write_letter (finfo, 'U');
     }
     else if ((kf.flags&KFLAG_BINARY)
 	     || wrap_merge_is_copy (finfo->file)
@@ -3172,7 +3176,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 		xfree(rev2);
 		xfree(backup);
 		xfree(options);
-		return;
+		return 0;
 	}
 
 	if (!is_rcs
@@ -3184,7 +3188,8 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 				| ((mode & S_IROTH) ? S_IWOTH : 0),0);
 	}
 
-	if (status != 0 && status != 1 && status != 3)
+	const bool merge_failed = status != 0 && status != 1 && status != 3;
+	if (merge_failed)
     {
 	error (0, status == -1 ? errno : 0,
 	       "could not merge revision %s of %s", rev2, fn_root(finfo->fullname));
@@ -3247,6 +3252,7 @@ static void join_file (struct file_info *finfo, Vers_TS *vers)
 #endif
     xfree (backup);
 	xfree (t_options);
+	return merge_failed;
 }
 
 /*

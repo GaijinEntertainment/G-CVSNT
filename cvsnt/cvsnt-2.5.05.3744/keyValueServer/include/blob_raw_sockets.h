@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 static constexpr size_t default_socket_timeout = 30*60;//30 minutes
+static constexpr int login_socket_timeout = 20;
 #if _WIN32
   #pragma comment(lib,"Ws2_32.lib")
   #include <winsock2.h>

@@ -1072,6 +1072,15 @@ warning: file `%s' seems to still contain conflict indicators",
 	    p->delproc = ci_delproc;
 	    ci = (struct commit_info *) xmalloc (sizeof (struct commit_info));
 	    ci->status = status;
+	    if (vers->tag)
+		{
+			if (isdigit ((unsigned char) *vers->tag))
+				ci->rev = xstrdup (vers->tag);
+			else
+				ci->rev = RCS_whatbranch (finfo->rcs, vers->tag);
+		}
+	    else
+			ci->rev = (char *) NULL;
 		{
 			char *f = (char*)xmalloc(strlen(finfo->file)+sizeof(RCSEXT)+10);
 			sprintf(f,"%s%s",finfo->file,RCSEXT);
@@ -1085,15 +1094,6 @@ warning: file `%s' seems to still contain conflict indicators",
 			}
 			xfree(f);
 		}
-	    if (vers->tag)
-		{
-			if (isdigit ((unsigned char) *vers->tag))
-				ci->rev = xstrdup (vers->tag);
-			else
-				ci->rev = RCS_whatbranch (finfo->rcs, vers->tag);
-		}
-	    else
-			ci->rev = (char *) NULL;
 	    ci->tag = xstrdup (vers->tag);
 		ci->options = xstrdup (vers->options);
 	    p->data = (char *) ci;

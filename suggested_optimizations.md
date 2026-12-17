@@ -138,17 +138,15 @@ For the tag-blocked-by-update problem specifically:
 * **Do not tag the subtree a slow client is updating.** Contention is per exact `,v` path; disjoint
   modules never collide. Narrow the operation with `-l`, or schedule it.
 * **`LockServer=none` in `CVSROOT/config`, with eyes open.** It converts the 39-second fatal into an
-  unbounded wait at directory granularity — but it also **silently disables `AtomicCheckouts`**
-  (`src/rcs.cpp:2573`, `:2848`). Check that setting first. Note that `LockServer` is otherwise
+  unbounded wait at directory granularity. Note that `LockServer` is otherwise
   always on: `src/main.cpp:587` force-defaults it to `127.0.0.1:2402` when unset, so the per-file
   locks are not opt-in.
 * **The retry budget is not tunable.** The 20 retries and the 1 s / 5 s sleeps are compiled in.
 
 ## Housekeeping found along the way
 
-* `src/RecurseRepository.cpp` / `.h`, `src/Modules1.cpp` and `src/Modules2.cpp` are in no build file
-  and are included by nothing but each other. `RecurseRepository.cpp:102` also contains a
-  format-string/argument mismatch. Deleting them removes a source of confusion.
+`src/RecurseRepository.cpp`, `src/Modules1.cpp` and `src/Modules2.cpp` were deleted along with
+their headers.
 
 ## Hypotheses that the code refutes
 

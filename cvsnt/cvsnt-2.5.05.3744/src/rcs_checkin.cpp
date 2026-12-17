@@ -59,6 +59,7 @@ int RCS_setattic (RCSNode *rcs)
     rcs->path = newpath;
 	xfree (rcs->rcsbuf.filename);
 	rcs->rcsbuf.filename = xstrdup(newpath);
+	rcs->rcsbuf.lock_is_write = false;
 	free_rcsnode_contents(rcs);
 	RCS_reparsercsfile(rcs);
 
@@ -137,7 +138,7 @@ int RCS_checkout (RCSNode *rcs, const char *workfile, const char *rev, const cha
       rcsbuf_valfree(&rcs->rcsbuf, &log);
       if (free_rev)
         xfree (rev);
-      return 0;
+      return 1;
     }
   }
 
@@ -166,6 +167,9 @@ int RCS_checkout (RCSNode *rcs, const char *workfile, const char *rev, const cha
       struct stat sb;
       if( rcs->path && (CVS_LSTAT (rcs->path, &sb) >= 0))
       {
+        struct stat open_sb;
+        if (S_ISREG (sb.st_mode) && rcs->rcsbuf.fp && fstat (fileno (rcs->rcsbuf.fp), &open_sb) == 0)
+          sb.st_mode = open_sb.st_mode;
       	rcs_mode =  (mode_t)(sb.st_mode & 0777);
       	TRACE(3,"got rcs_mode = %04o from file permissions <%s>",rcs_mode, rcs->path);
       } 
@@ -945,6 +949,7 @@ int RCS_checkin (RCSNode *rcs, const char *workfile, const char *message, const 
         }
 
 		fout = rcs_internal_lockfile (rcs->path, &lockId_temp);
+		rcs_check_open_file_at_path (rcs);
 		RCS_putadmin (rcs, fout);
 		RCS_putdtree (rcs, rcs->head, fout);
 		RCS_putdesc (rcs, fout);
@@ -958,9 +963,7 @@ int RCS_checkin (RCSNode *rcs, const char *workfile, const char *message, const 
 		commitpt = NULL;
 
 		rcsbuf_close(&rcs->rcsbuf);
-		if(atomic_checkouts)
-			do_modified(lockId_temp,dtext->version,"","HEAD",commitpt?'A':'M');
-		rcs_internal_unlockfile(fout, rcs->path, lockId_temp);
+		rcs_internal_unlockfile(fout, rcs->path, &lockId_temp);
 		free_rcsnode_contents(rcs);
 		RCS_reparsercsfile(rcs);
 

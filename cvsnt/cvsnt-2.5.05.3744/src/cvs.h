@@ -530,9 +530,12 @@ extern bool tf_loaded;
 typedef	int (*CALLPROC)	(void *params, const trigger_interface *cb);
 int run_trigger(void *params, CALLPROC callproc);
 int parse_config (const char *cvsroot);
+bool config_parsed_for (const char *cvsroot);
 
 typedef	RETSIGTYPE (*SIGCLEANUPPROC)	();
 extern "C" int SIG_register(int	sig, RETSIGTYPE	(*fn)(int)); /* in gnulib */
+extern "C" void SIG_beginCrSect();
+extern "C" void SIG_endCrSect();
 char *repository_name();
 int isdir(const char *dir);
 int isfile(const char *file);
@@ -579,14 +582,11 @@ void lock_tree_for_write (int argc, char **argv, int local, int which, int aflag
 /* See lock.c for description.  */
 void lock_dir_for_write (const char *repository);
 
-/* Send modified report to lockserver */
-int do_modified(size_t lockId, const char *newversion, const char *oldversion, const char *branch, char type);
 /* Is there a local lockserver running */
 int local_lockserver();
 
 /* Single file full lock/unlock */
 size_t do_lock_file(const char *file, const char *repository, int write, int wait);
-int do_lock_version(size_t lockId, const char *branch, char **version);
 int do_unlock_file(size_t lockId);
 
 void lock_register_client(const char *username, const char *root);
@@ -597,6 +597,8 @@ extern char *lock_server;
 /* LockDir/LockServer settings from CVSROOT/config.  */
 extern char *lock_dir;
 extern char *lock_server;
+extern int force_read_locks;
+extern int read_without_lock;
 
 void Scratch_Entry (List *list, const char *fname);
 void Rename_Entry (List *list, const char *from, const char *to);
@@ -633,6 +635,8 @@ void make_directories(const char *name);
 void make_directory(const char *name);
 int mkdir_if_needed (const char *name);
 void rename_file (const char *from, const char *to);
+bool rename_file (const char *from, const char *to, bool fail_on_error);
+bool open_file_survives_rename (FILE *fp);
 /* Expand wildcards in each element of (ARGC,ARGV).  This is according to the
    files which exist in the current directory, and accordingly to OS-specific
    conventions regarding wildcard syntax.  It might be desirable to change the
@@ -1158,9 +1162,6 @@ extern const char *force_locale;
 
 /* Client force mode flag */
 extern LineType crlf_mode;
-
-/* atomic checkouts */
-extern int atomic_checkouts;
 
 /* Information passed to precommand_proc.  Also called by client in local mode */
 struct precommand_args_t

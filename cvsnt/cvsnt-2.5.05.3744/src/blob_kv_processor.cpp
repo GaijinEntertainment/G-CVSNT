@@ -14,6 +14,11 @@ inline KVRet send_blob_file_data_net(BlobSocket &client, const char *file, const
   using namespace caddressed_fs;
   using namespace streaming_compression;
   FILE* rf = fopen(file, "rb");
+  if (!rf)
+  {
+    err = std::string("cannot open ") + file;
+    return KVRet::Error;
+  }
   fseek(rf, 0, SEEK_END);
   const size_t fsz = ftell(rf);
   fseek(rf, 0, SEEK_SET);
@@ -80,7 +85,16 @@ struct KVNetworkProcessor:public BlobNetworkProcessor
   KVNetworkProcessor(const UrlProvider& provider_, int id_):provider(provider_), id(id_){}
   ~KVNetworkProcessor() { stop_blob_push_client(client); }
 
-  bool start() {return is_valid(client) ? true : init(); }
+  bool start()
+  {
+    if (attempt >= provider.attemptsCount(id))
+    {
+      if (provider.attemptsCount(id) > 1)
+        stop_blob_push_client(client);
+      attempt = 0;
+    }
+    return is_valid(client) || init();
+  }
   bool attemptReconnect(int attemptNo)
   {
     if (attemptNo >= provider.attemptsCount(id))
@@ -104,8 +118,6 @@ struct KVNetworkProcessor:public BlobNetworkProcessor
         return true;
     return false;
   }
-  virtual bool canDownload() {return true;}
-  virtual bool canUpload() {return true;}
   virtual bool download(const char *hex_hash, std::function<bool(const char *data, size_t data_length)> cb, std::string &err)
   {
     start();
