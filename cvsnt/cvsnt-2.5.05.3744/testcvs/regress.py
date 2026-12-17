@@ -1263,8 +1263,7 @@ def t_blob_download_failure_reported(r):
     check(not got, "files arrived from a dead blob server: %r" % got)
 
 
-@xfail("a blob endpoint that accepts the connection and sends no greeting fails the file; the client hangs up first",
-       "the client waits for the greeting of a silent blob endpoint with the 30-minute data timeout")
+@test("a blob endpoint that accepts the connection and sends no greeting fails the file; the client hangs up first")
 def t_blob_greeting_timeout(r):
     master = _reserve_master_blob_port()
     if master is None:
