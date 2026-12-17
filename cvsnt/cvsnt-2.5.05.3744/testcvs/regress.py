@@ -838,6 +838,84 @@ def t_tag_write_lock_count(r):
     check_eq(tag_rev("B1"), "1.1.1.1.0.2", "revision of B1")
 
 
+def _open_files_survive_rename(path):
+    if sys.platform.startswith("darwin"):
+        return True
+    if not sys.platform.startswith("linux"):
+        return False
+    out = subprocess.run(["stat", "-f", "-c", "%t", path], stdout=subprocess.PIPE,
+                         universal_newlines=True).stdout.strip()
+    return int(out or "0", 16) in (0xEF53, 0x58465342, 0x9123683E, 0x01021994,
+                                   0x2FC12FC1, 0xF2F52010, 0x794C7630)
+
+
+@xfail("read-only commands take no file lock where the file system allows it; ReadLocks=yes forces the locks",
+       "the file system check does not exist yet")
+def t_read_locks(r):
+    r.import_tree("m", {"a.txt": "one\n"})
+    wc = r.checkout("m")
+
+    def locks(args):
+        _, out = r.cvs(["-t", "-t", "-t"] + args, cwd=wc)
+        if args[0] == "log":
+            check("revision 1.1" in out.splitlines(), "log lacks revision 1.1:\n" + out)
+        if args[0] == "status":
+            check("Status: Up-to-date" in out, "unexpected status of a.txt:\n" + out)
+        match = re.search(r"open files survive a rename on this file system: (yes|no)\b", out)
+        survives = match.group(1) if match else None
+        reads = writes = 0
+        for line in out.splitlines():
+            if "do_lock_file(" in line:
+                line = line.replace("\\", "/")
+                if "/m/a.txt,v,Read)" in line:
+                    reads += 1
+                elif "/m/a.txt,v,Write)" in line:
+                    writes += 1
+        return reads, writes, survives
+
+    def tag_rev(name):
+        _, out = r.cvs(["log", "a.txt"], cwd=wc)
+        m = re.search(r"^\t%s: (\S+)" % name, out, re.M)
+        return m.group(1) if m else None
+
+    expected = "yes" if _open_files_survive_rename(r.repo) else "no"
+    for args in (["update"], ["log", "a.txt"], ["status", "a.txt"], ["diff", "a.txt"]):
+        reads, writes, survives = locks(args)
+        if args[0] == "update":
+            check_eq(survives, expected, "open files survive a rename in cvs update")
+        if expected == "yes":
+            check_eq((reads, writes), (0, 0), "locks of a.txt,v in cvs " + " ".join(args))
+        else:
+            check(reads >= 1, "cvs %s took no read lock by default" % args[0])
+            check_eq(writes, 0, "write locks of a.txt,v in cvs " + " ".join(args))
+    check_eq(read(os.path.join(wc, "a.txt")), "one\n", "content after update")
+
+    reads, writes, _ = locks(["tag", "T1"])
+    check_eq(writes, 1, "write locks of a.txt,v in cvs tag T1")
+    if expected == "yes":
+        check_eq(reads, 0, "read locks of a.txt,v in cvs tag T1")
+    check_eq(tag_rev("T1"), "1.1.1.1", "revision of T1")
+
+    write(os.path.join(wc, "a.txt"), "one\ntwo\n")
+    reads, writes, _ = locks(["commit", "-m", "second"])
+    check(reads >= 1, "cvs commit took no read lock of a.txt,v")
+    check(writes >= 1, "cvs commit took no write lock of a.txt,v")
+    _, out = r.cvs(["log", "a.txt"], cwd=wc)
+    check("revision 1.2" in out.splitlines(), "log lacks revision 1.2:\n" + out)
+
+    _append_cvsroot(r, "config", "ReadLocks=yes\n")
+    for args in (["update"], ["log", "a.txt"]):
+        reads, writes, _ = locks(args)
+        check(reads >= 1, "cvs %s took no read lock with ReadLocks=yes" % args[0])
+        check_eq(writes, 0, "write locks of a.txt,v in cvs %s with ReadLocks=yes" % args[0])
+
+    wc2root = os.path.join(r.root, "wc2")
+    os.makedirs(wc2root)
+    r.cvs(["checkout", "m"], cwd=wc2root)
+    check_eq(read(os.path.join(wc2root, "m", "a.txt")), "one\ntwo\n",
+             "content after second checkout")
+
+
 @test("text file bigger than the RCS parse buffer round trips")
 def t_large_text(r):
     # ~205 KiB, which crosses several 64 KiB RCSBUF_BUFSIZE boundaries in
