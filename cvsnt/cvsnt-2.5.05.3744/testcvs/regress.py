@@ -420,6 +420,48 @@ def t_tag_raw_symbols(r):
     check_insert(["tag", "NEW3", "a.txt"], b"NEW3:1.3", ["a.txt"], cwd=wc)
 
 
+@test("tag -b of a new name takes the next free branch number and writes it first, byte for byte")
+def t_tag_branch_raw_symbols(r):
+    r.import_tree("m", {"a.txt": "one\n"})
+    wc = r.checkout("m")
+    write(os.path.join(wc, "a.txt"), "one\ntwo\n")
+    r.cvs(["-f", "commit", "-m", "second"], cwd=wc)
+    r.cvs(["-f", "tag", "-b", "B1"], cwd=wc)
+    r.cvs(["-f", "tag", "-b", "B2"], cwd=wc)
+    r.cvs(["-f", "update", "-r", "B2"], cwd=wc)
+    write(os.path.join(wc, "a.txt"), "one\ntwo\nb2\n")
+    r.cvs(["-f", "commit", "-m", "on b2"], cwd=wc)
+    r.cvs(["-f", "update", "-A"], cwd=wc)
+    r.cvs(["-f", "tag", "-d", "-B", "B2"], cwd=wc)
+
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=wc)
+    check(re.search(r"^\tB1:\s*1\.2\.0\.2$", out, re.M) is not None, "missing B1 at 1.2.0.2:\n" + out)
+    check("\tB2:" not in out, "B2 still present after deletion:\n" + out)
+    check("revision 1.2.4.1" in out.splitlines(), "log lacks revision 1.2.4.1:\n" + out)
+
+    def archive():
+        with open(os.path.join(r.repo, "m", "a.txt,v"), "rb") as f:
+            return f.read()
+
+    def check_insert(tag, symbol):
+        data = archive()
+        r.cvs(["-f", "tag", "-b", tag], cwd=wc)
+        pos = data.index(b"\nsymbols") + len(b"\nsymbols")
+        expected = data[:pos] + b"\n\t" + symbol + data[pos:]
+        check_eq(archive(), expected, "a.txt,v after tag -b " + tag)
+
+    check_insert("NEWB", b"NEWB:1.2.0.6")
+    check_insert("NEWB2", b"NEWB2:1.2.0.8")
+
+    r.cvs(["-f", "checkout", "-d", "fresh", "m"])
+    fresh = os.path.join(r.wc, "fresh")
+    r.cvs(["-f", "update", "-r", "NEWB"], cwd=fresh)
+    write(os.path.join(fresh, "a.txt"), "one\ntwo\nnewb\n")
+    r.cvs(["-f", "commit", "-m", "on newb"], cwd=fresh)
+    _, out = r.cvs(["-f", "log", "a.txt"], cwd=fresh)
+    check("revision 1.2.6.1" in out.splitlines(), "log lacks revision 1.2.6.1:\n" + out)
+
+
 @test("update -r makes the tag sticky, update -A clears it")
 def t_sticky(r):
     r.import_tree("m", {"a.txt": "one\n"})
