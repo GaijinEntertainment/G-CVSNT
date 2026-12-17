@@ -19,6 +19,11 @@
 
 #include "cvs.h"
 #include <zlib.h>
+#if defined(__linux__)
+#include <sys/vfs.h>
+#elif defined(__APPLE__)
+#include <sys/mount.h>
+#endif
 
 #ifdef MAC_HFS_STUFF
 	#include "mac_copy_file.h"
@@ -773,6 +778,44 @@ bool rename_file (const char *from, const char *to, bool fail_on_error)
 void rename_file (const char *from, const char *to)
 {
   rename_file(from, to, true);
+}
+
+bool open_file_survives_rename (FILE *fp)
+{
+  bool result = false;
+#if defined(__linux__) || defined(__APPLE__)
+  static dev_t last_device = (dev_t)-1;
+  static bool last_result;
+  struct stat sb;
+  int fd = fileno (fp);
+  if (fstat (fd, &sb) != 0)
+    return false;
+  if (sb.st_dev == last_device)
+    return last_result;
+
+  struct statfs fs;
+  if (fstatfs (fd, &fs) == 0)
+  {
+#ifdef __linux__
+    // a rename leaves an open handle readable
+    static const unsigned long types[] = {
+      0xEF53, 0x58465342, 0x9123683E, 0x01021994, 0x2FC12FC1, 0xF2F52010, 0x794C7630
+    };
+    for (unsigned long type : types)
+      if ((unsigned long)fs.f_type == type)
+      {
+        result = true;
+        break;
+      }
+#else
+    result = !strcmp (fs.f_fstypename, "apfs") || !strcmp (fs.f_fstypename, "hfs");
+#endif
+    last_device = sb.st_dev;
+    last_result = result;
+  }
+#endif
+  TRACE(3,"open files survive a rename on this file system: %s", result ? "yes" : "no");
+  return result;
 }
 
 /*

@@ -32,6 +32,8 @@ extern int annotate_width;
 
 // Force locks to be write always, for rtag.
 int lock_for_write;
+int force_read_locks;
+int read_without_lock;
 
 /* The RCS -k options */
 /* General form is [encoding][flags...] */
@@ -763,7 +765,7 @@ void freercsnode (RCSNode **rnodep)
     }
     xfree ((*rnodep)->path);
 
-	if((*rnodep)->rcsbuf.lockId)
+	if((*rnodep)->rcsbuf.lockId && !(*rnodep)->rcsbuf.lock_skipped)
 		do_unlock_file((*rnodep)->rcsbuf.lockId);
 
 	rcsbuf_close(&(*rnodep)->rcsbuf);
@@ -903,10 +905,19 @@ static int rcsbuf_open(struct rcsbuffer *rcsbuf, const char *filename)
     rcsbuf->at_string = 0;
     rcsbuf->embedded_at = 0;
 
-	if(!orig_lockId)
+	const char *base = last_component (filename);
+	if(!orig_lockId && read_without_lock && !lock_for_write && open_file_survives_rename (fp)
+		&& fncmp (ISDIRSEP (*base) ? base + 1 : base, RCSREPOVERSION RCSEXT) != 0)
+	{
+		rcsbuf->lockId = (size_t)-1;
+		rcsbuf->lock_is_write = false;
+		rcsbuf->lock_skipped = true;
+	}
+	else if(!orig_lockId)
 	{
 		rcsbuf->lockId=do_lock_file(filename, NULL, lock_for_write, 1);
 		rcsbuf->lock_is_write = lock_for_write != 0;
+		rcsbuf->lock_skipped = false;
 		if(!rcsbuf->lockId)
 		{
 			rcsbuf_close(rcsbuf);
@@ -925,7 +936,8 @@ static int rcsbuf_open(struct rcsbuffer *rcsbuf, const char *filename)
  		fp = CVS_FOPEN(filename, FOPEN_BINARY_READ);
  		if(!fp)
 		{
- 			do_unlock_file(rcsbuf->lockId);
+			if(!rcsbuf->lock_skipped)
+				do_unlock_file(rcsbuf->lockId);
  			rcsbuf->lockId=0;
 			rcsbuf_close(rcsbuf); 
 
@@ -7221,6 +7233,7 @@ void RCS_rewrite (RCSNode *rcs, Deltatext *newdtext, char *insertpt, int compres
 	size_t lockId_temp;
 
 	TRACE(2,"RCS_rewrite(%s,%s,%s,%d)",rcs?rcs->path:"",newdtext?newdtext->text:"",insertpt,compress_new_delta);
+	assert (!read_without_lock);
 
     if (noexec)
 		return;

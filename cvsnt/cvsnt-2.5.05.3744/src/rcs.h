@@ -74,6 +74,7 @@ struct rcsbuffer
 	/* File lock ID */
 	size_t lockId;
 	bool lock_is_write;
+	bool lock_skipped;
 
 	/* File has been read for checkout */
 	bool modified;

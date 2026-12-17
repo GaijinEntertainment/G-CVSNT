@@ -167,6 +167,9 @@ int RCS_checkout (RCSNode *rcs, const char *workfile, const char *rev, const cha
       struct stat sb;
       if( rcs->path && (CVS_LSTAT (rcs->path, &sb) >= 0))
       {
+        struct stat open_sb;
+        if (S_ISREG (sb.st_mode) && rcs->rcsbuf.fp && fstat (fileno (rcs->rcsbuf.fp), &open_sb) == 0)
+          sb.st_mode = open_sb.st_mode;
       	rcs_mode =  (mode_t)(sb.st_mode & 0777);
       	TRACE(3,"got rcs_mode = %04o from file permissions <%s>",rcs_mode, rcs->path);
       } 

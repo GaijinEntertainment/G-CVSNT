@@ -418,10 +418,13 @@ static int rtag_proc(int argc, char **argv, const char *xwhere,
        specified files in the repository */
 
     mtlist = getlist();
+	read_without_lock = !force_read_locks
+		&& (server_active || (current_parsed_root && config_parsed_for (current_parsed_root->directory)));
     err = start_recursion (check_fileproc, check_filesdoneproc,
                            (PREDIRENTPROC) NULL, (DIRENTPROC) NULL, (DIRLEAVEPROC) NULL, NULL,
                            argc - 1, argv + 1, local, which, 0, 1,
                            where, repository, 1, verify_tag, numtag);
+	read_without_lock = 0;
     
     if (err)
     {

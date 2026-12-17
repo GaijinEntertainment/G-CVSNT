@@ -530,6 +530,7 @@ extern bool tf_loaded;
 typedef	int (*CALLPROC)	(void *params, const trigger_interface *cb);
 int run_trigger(void *params, CALLPROC callproc);
 int parse_config (const char *cvsroot);
+bool config_parsed_for (const char *cvsroot);
 
 typedef	RETSIGTYPE (*SIGCLEANUPPROC)	();
 extern "C" int SIG_register(int	sig, RETSIGTYPE	(*fn)(int)); /* in gnulib */
@@ -596,6 +597,8 @@ extern char *lock_server;
 /* LockDir/LockServer settings from CVSROOT/config.  */
 extern char *lock_dir;
 extern char *lock_server;
+extern int force_read_locks;
+extern int read_without_lock;
 
 void Scratch_Entry (List *list, const char *fname);
 void Rename_Entry (List *list, const char *from, const char *to);
@@ -633,6 +636,7 @@ void make_directory(const char *name);
 int mkdir_if_needed (const char *name);
 void rename_file (const char *from, const char *to);
 bool rename_file (const char *from, const char *to, bool fail_on_error);
+bool open_file_survives_rename (FILE *fp);
 /* Expand wildcards in each element of (ARGC,ARGV).  This is according to the
    files which exist in the current directory, and accordingly to OS-specific
    conventions regarding wildcard syntax.  It might be desirable to change the

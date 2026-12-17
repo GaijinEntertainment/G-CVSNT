@@ -849,8 +849,7 @@ def _open_files_survive_rename(path):
                                    0x2FC12FC1, 0xF2F52010, 0x794C7630)
 
 
-@xfail("read-only commands take no file lock where the file system allows it; ReadLocks=yes forces the locks",
-       "the file system check does not exist yet")
+@test("read-only commands take no file lock where the file system allows it; ReadLocks=yes forces the locks")
 def t_read_locks(r):
     r.import_tree("m", {"a.txt": "one\n"})
     wc = r.checkout("m")

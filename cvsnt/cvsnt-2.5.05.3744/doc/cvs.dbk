@@ -14419,6 +14419,42 @@ cvs -s TESTDIR=/work/local/tests
             also <xref linkend="Lockserver" /></para>
 
             <para><indexterm>
+                <primary>ReadLocks, in CVSROOT/config</primary>
+              </indexterm></para>
+          </listitem>
+        </varlistentry>
+
+        <varlistentry>
+          <term>ReadLocks=<varname>value</varname></term>
+
+          <listitem>
+            <para>Set <command>ReadLocks</command> to <command>no</command>
+            (the default) or <command>yes</command>. With
+            <command>no</command>, commands that only read the repository
+            and the check pass of <command>tag</command> and
+            <command>rtag</command> skip per-file read locks only when the
+            repository file system keeps an open file readable after a rename
+            replaces it. On Linux this applies to ext2, ext3, ext4, xfs,
+            btrfs, tmpfs, zfs, f2fs and overlayfs. On macOS it applies to
+            apfs and hfs. Directory mapping files always keep their read
+            locks.</para>
+
+            <para>On all other file systems (including NFS, SMB, 9p and FUSE)
+            and on Windows, these commands take read locks because they are
+            necessary there. With <command>ReadLocks=yes</command>, each
+            command takes read locks.</para>
+
+            <para>The conversion tool <command>cvtblob</command> removes the
+            old revision files after it rewrites a <filename>,v</filename>
+            file, so run it on a live repository only with
+            <command>ReadLocks=yes</command>, and only after each command
+            and server session that started before that setting has
+            ended. The server and <command>cvtblob</command> must use the
+            same lock server; with <command>LockServer=none</command>, run
+            <command>cvtblob</command> only when nobody else uses the
+            repository.</para>
+
+            <para><indexterm>
                 <primary>LogHistory, in CVSROOT/config</primary>
               </indexterm></para>
           </listitem>

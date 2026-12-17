@@ -191,6 +191,8 @@ Content stability gives:
 | `blake3-calc` | `tools/blake3-calc.cpp` | Prints a file's blob key |
 
 `cvtblob` and `gc-blobs` take the repository root and coordinate with a running server through the
-lock server (`tools/simpleLock.cpp.inc`). `repack-blobs` takes the root but takes **no** lock.
+lock server (`tools/simpleLock.cpp.inc`). For `cvtblob` on a live repository this needs
+`ReadLocks=yes` in `CVSROOT/config`, set before the sessions that are open when `cvtblob` starts
+(see `06-server-operations.md`). `repack-blobs` takes the root but takes **no** lock.
 `blake3-calc` takes a single filename — not a repository — and touches neither the repository nor
 the lock server.

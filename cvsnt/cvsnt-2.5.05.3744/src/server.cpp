@@ -2939,6 +2939,7 @@ error  \n");
 	/* Flush out any pending data.  */
     buf_flush (buf_to_net, 1);
 
+	read_without_lock = !force_read_locks && !(lookup_command_attribute (cmd_name) & CVS_CMD_MODIFIES_REPOSITORY);
 	errs = server_main(cmd_name, command);
 
     buf_flush(stderr_buf, 1);

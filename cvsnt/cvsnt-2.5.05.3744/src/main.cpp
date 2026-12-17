@@ -1649,6 +1649,8 @@ int main (int argc, char **argv)
 			}
 		}
 
+		read_without_lock = !force_read_locks && !(cm->attr & CVS_CMD_MODIFIES_REPOSITORY)
+			&& current_parsed_root && config_parsed_for (current_parsed_root->directory);
 		if(!err)
 			err = (*(cm->func)) (argc, argv);
 
