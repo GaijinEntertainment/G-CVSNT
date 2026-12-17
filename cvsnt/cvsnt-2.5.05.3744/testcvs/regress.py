@@ -1494,7 +1494,8 @@ def t_blob_pull_failure_reported(r):
                        ("header", good[:4]), ("half", good[:len(good) // 2])):
         put(data)
         rc, out, path = co("bad_" + name, False)
-        check(rc != 0, "checkout with a " + name + " blob exited 0:" + chr(10) + out)
+        check_eq(rc, 1, "status of a checkout with a " + name + " blob (output:" + chr(10) + out + ")")
+        check(re.search(r"received .* signal", out) is None, "the checkout with a " + name + " blob was stopped by a signal:" + chr(10) + out)
         check("cannot read blob " + os.path.basename(blob) in out, "no blob error with the hash for a " + name + " blob:" + chr(10) + out)
         check("internal error" not in out, "internal error in the output for a " + name + " blob:" + chr(10) + out)
         check(not os.path.exists(path), "checkout with a " + name + " blob made b.dat")
@@ -1545,7 +1546,8 @@ def t_blob_pull_failure_in_merge(r):
     with open(path, "wb") as f:
         f.write(local)
     rc, out = r.cvs(["update"], cwd=wc1, expect_ok=False)
-    check(rc != 0, "update with a missing blob exited 0:" + chr(10) + out)
+    check_eq(rc, 1, "status of an update with a missing blob (output:" + chr(10) + out + ")")
+    check(re.search(r"received .* signal", out) is None, "the update with a missing blob was stopped by a signal:" + chr(10) + out)
     check("cannot read blob" in out, "no blob error during update:" + chr(10) + out)
     check("from repository is now in" not in out, "update reported a failed checkout as successful:" + chr(10) + out)
     with open(path, "rb") as f:
