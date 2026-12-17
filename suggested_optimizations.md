@@ -146,9 +146,8 @@ For the tag-blocked-by-update problem specifically:
 
 ## Housekeeping found along the way
 
-* `src/RecurseRepository.cpp` / `.h`, `src/Modules1.cpp` and `src/Modules2.cpp` are in no build file
-  and are included by nothing but each other. `RecurseRepository.cpp:102` also contains a
-  format-string/argument mismatch. Deleting them removes a source of confusion.
+`src/RecurseRepository.cpp`, `src/Modules1.cpp` and `src/Modules2.cpp` were deleted along with
+their headers.
 
 ## Hypotheses that the code refutes
 

@@ -150,18 +150,6 @@ Small and self-contained. Read it in full before touching anything blob-related.
 6. `ca_blobs_fs/content_addressed_fs.h` and `ca_blobs_fs/src/content_addressed_fs.cpp` — the store.
 7. `src/rcs.cpp` — last, and carefully. Everything about repository integrity lives here.
 
-## Dead code
-
-Three files are present in the tree but are in **no build file** and are included by nothing except
-each other:
-
-* `src/Modules1.cpp` / `Modules1.h`
-* `src/Modules2.cpp` / `Modules2.h`
-* `src/RecurseRepository.cpp` / `RecurseRepository.h`
-
-They appear in neither `src/Makefile.am` nor `cvsnt.vcxproj`. Do not use them as a reference for how
-anything currently works, and do not "fix" bugs in them expecting an effect.
-
 ## Conventions to expect
 
 * C-style C++: raw pointers, `xmalloc`/`xfree`, `char*` strings, `List`/`Node` from `src/hash.cpp`.
