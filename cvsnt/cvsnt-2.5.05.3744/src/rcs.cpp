@@ -2073,6 +2073,20 @@ char *RCS_tag2rev (RCSNode *rcs, const char *tag)
     return NULL;
 }
 
+static char *single_revision (RCSNode *rcs)
+{
+    Node *n = rcs->versions->list->next;
+    if (n->type != RCSVERS || n->data == NULL)
+        return NULL;
+
+    RCSVers *vers = (RCSVers *) n->data;
+    kflag kf;
+    RCS_get_kflags (vers->kopt, false, kf);
+    if (kf.flags & KFLAG_SINGLE)
+        return xstrdup (vers->version);
+    return NULL;
+}
+
 /*
  * Find the revision for a specific tag.
  * If force_tag_match is set, return NULL if an exact match is not
@@ -2159,19 +2173,7 @@ char *RCS_gettag (RCSNode *rcs, const char *symtag, int force_tag_match, int *si
 		{
 			/* The tag wasn't there, so return the head or NULL */
 			if (force_tag_match)
-			{
-				/* If this is a single revision, then return it */
-				Node *n = rcs->versions->list->next;
-				if(n->type==RCSVERS && n->data)
-				{
-				  RCSVers *vers = (RCSVers*)n->data;
-				  kflag kf;
-				  RCS_get_kflags(vers->kopt,false,kf);
-				  if(kf.flags&KFLAG_SINGLE)
-					return xstrdup(vers->version);
-				}
-				return NULL;
-			}
+				return single_revision (rcs);
 			else
 				return (RCS_head (rcs));
 		}
@@ -2222,19 +2224,7 @@ char *RCS_gettag (RCSNode *rcs, const char *symtag, int force_tag_match, int *si
 			/* The revision wasn't there, so return the head or NULL */
 			xfree (tag);
 			if (force_tag_match)
-			{
-				/* If this is a single revision, then return it */
-				Node *n = rcs->versions->list->next;
-				if(n->type==RCSVERS && n->data)
-				{
-				  RCSVers *vers = (RCSVers*)n->data;
-				  kflag kf;
-				  RCS_get_kflags(vers->kopt,false,kf);
-				  if(kf.flags&KFLAG_SINGLE)
-					return xstrdup(vers->version);
-				}
-				return NULL;
-			}
+				return single_revision (rcs);
 			else
 				return (RCS_head (rcs));
 		}
@@ -2610,16 +2600,7 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
 	    {
 		xfree (xtag);
 		if (force_tag_match)
-		{
-			/* If this is a single revision, then return it */
-			RCSVers *vers = (RCSVers*)rcs->versions->list->next->data;
-			kflag kf;
-			RCS_get_kflags(vers->kopt,false,kf);
-			if(kf.flags&KFLAG_SINGLE)
-				return xstrdup(vers->version);
-			else
-				return NULL;
-		}
+		    return single_revision (rcs);
 		else
 		    return (RCS_head (rcs));
 	    }
@@ -2630,16 +2611,7 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
 	if (cp == NULL)
 	{
 	    if (force_tag_match)
-		{
-			/* If this is a single revision, then return it */
-			RCSVers *vers = (RCSVers*)rcs->versions->list->next->data;
-			kflag kf;
-			RCS_get_kflags(vers->kopt,false,kf);
-			if(kf.flags&KFLAG_SINGLE)
-				return xstrdup(vers->version);
-			else
-				return NULL;
-		}
+		return single_revision (rcs);
 	    else
 		return (RCS_head (rcs));
 	}
@@ -2659,16 +2631,7 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
     {
 	/* if the base revision didn't exist, return head or NULL */
 	if (force_tag_match)
-	{
-		/* If this is a single revision, then return it */
-		RCSVers *vers = (RCSVers*)rcs->versions->list->next->data;
-		kflag kf;
-		RCS_get_kflags(vers->kopt,false,kf);
-		if(kf.flags&KFLAG_SINGLE)
-			return xstrdup(vers->version);
-		else
-			return NULL;
-	}
+	    return single_revision (rcs);
 	else
 	    return RCS_head (rcs);
     }
@@ -2690,16 +2653,7 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
     {
 	/* we didn't find a match so return head or NULL */
 	if (force_tag_match)
-	{
-		/* If this is a single revision, then return it */
-		RCSVers *vers = (RCSVers*)rcs->versions->list->next->data;
-		kflag kf;
-		RCS_get_kflags(vers->kopt,false,kf);
-		if(kf.flags&KFLAG_SINGLE)
-			return xstrdup(vers->version);
-		else
-			return NULL;
-	}
+	    return single_revision (rcs);
 	else
 	    return (RCS_head (rcs));
     }
@@ -2713,16 +2667,7 @@ char *RCS_getbranch (RCSNode *rcs, const char *tag, int force_tag_match)
 	{
 	    /* a link in the chain is missing - return head or NULL */
 	    if (force_tag_match)
-		{
-			/* If this is a single revision, then return it */
-			RCSVers *vers = (RCSVers*)rcs->versions->list->next->data;
-			kflag kf;
-			RCS_get_kflags(vers->kopt,false,kf);
-			if(kf.flags&KFLAG_SINGLE)
-				return xstrdup(vers->version);
-			else
-				return NULL;
-		}
+			return single_revision (rcs);
 	    else
 			return (RCS_head (rcs));
 	}
