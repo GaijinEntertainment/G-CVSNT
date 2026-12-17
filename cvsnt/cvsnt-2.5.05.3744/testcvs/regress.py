@@ -384,7 +384,7 @@ def t_lock_wait_then_obtain(r):
             s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             s.settimeout(60)
             s.connect("/tmp/lockserver_addr.sock")
-    except OSError:
+    except (ConnectionRefusedError, FileNotFoundError):
         print("          (skipped: no lock server on the default endpoint)")
         return
     _append_cvsroot(r, "config", "LockServer=127.0.0.1:2402" + chr(10))
@@ -413,13 +413,14 @@ def t_lock_wait_then_obtain(r):
     watchdog.start()
     try:
         lines = []
-        waited = False
+        waits = 0
         unlock_reply = ""
         for line in p.stdout:
             lines.append(line)
-            if not waited and "waiting for" in line:
-                unlock_reply = ask("Unlock " + lock_id)
-                waited = True
+            if "waiting for" in line:
+                waits += 1
+                if waits == 2:
+                    unlock_reply = ask("Unlock " + lock_id)
         rc = p.wait()
     finally:
         watchdog.cancel()
@@ -429,12 +430,12 @@ def t_lock_wait_then_obtain(r):
             p.kill()
 
     out = "".join(lines)
-    check(waited, "the command did not wait for the held lock:" + chr(10) + out)
+    check(waits >= 2, "wait messages before the lock was free: expected at least 2, got %d:" % waits + chr(10) + out)
     check(unlock_reply.startswith("000"), "the lock server did not accept the unlock: " + unlock_reply)
     check("obtained lock" in out, "no 'obtained lock' line:" + chr(10) + out)
     check_eq(rc, 0, "status of the command that waited")
     check("RCS file:" in out, "the log did not arrive after the wait:" + chr(10) + out)
-    order = [out.find("waiting for"), out.find("obtained lock"), out.find("RCS file:")]
+    order = [out.rfind("waiting for"), out.find("obtained lock"), out.find("RCS file:")]
     check(-1 not in order and order == sorted(order),
           "wait, obtain and log output are not in this order:" + chr(10) + out)
 
