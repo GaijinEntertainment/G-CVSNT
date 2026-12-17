@@ -1184,7 +1184,7 @@ def t_blob_transfer_bad_hash(r):
 _BLOB_NO_STORE = "a Blob-transfer into a repository with no blobs/ directory stores the blob"
 
 
-@xfail(_BLOB_NO_STORE, "serve_blob drops a Blob-transfer that start_push cannot store")
+@test(_BLOB_NO_STORE)
 def t_blob_transfer_no_store(r):
     blobs = os.path.join(r.repo, "blobs")
     imp = os.path.join(r.root, "impblob")
