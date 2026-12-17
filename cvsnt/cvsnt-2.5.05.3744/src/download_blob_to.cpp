@@ -50,6 +50,8 @@ struct atomic_wrapper
   atomic_wrapper& operator=(const T& other) { _a = other; return *this; }
 };
 
+static std::atomic<bool> blob_workers_started{false};
+
 struct BackgroundProcessor:public UrlProvider
 {
   bool demandAuth() const override;
@@ -66,6 +68,7 @@ struct BackgroundProcessor:public UrlProvider
   void finishDownloads()
   {
     queue.finishWork();
+    blob_workers_started.store(false);
     const int notDone = queuedDownloads - doneDownloads.load();
     if (notDone == 0)
       return;
@@ -304,6 +307,8 @@ void BackgroundProcessor::init()
   for (auto &cli : upload_clients)
     cli.reset(get_kv_processor(*this, -1));
 
+  if (threads_count > 0)
+    blob_workers_started.store(true);
   for (int ti = 0; ti < threads_count; ++ti)
     threads.emplace_back(std::thread(processor_thread_loop, this, download_clients[ti].get(), upload_clients[ti].get()));
 }
@@ -359,6 +364,11 @@ void add_download_queue(const char *message, const char *filename, const char *e
   download_dirs.emplace(cdir);
   processor->emplace(BlobTask{message, cdir, filename, encoded_hash, file_mode, timestamp, false, no_write, BlobTask::Type::Download});
   blob_free(cdir);
+}
+
+bool blob_workers_running ()
+{
+  return blob_workers_started.load();
 }
 
 void wait_threads()

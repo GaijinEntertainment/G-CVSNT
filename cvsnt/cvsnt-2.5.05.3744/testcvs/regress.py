@@ -1355,11 +1355,7 @@ class _HoldingShim(PserverShim):
 
 
 _FATAL_EXIT_NAME = "a fatal error while blob workers wait ends with status 1, not a crash"
-_fatal_exit_mark = test(_FATAL_EXIT_NAME) if sys.platform == "win32" else xfail(
-    _FATAL_EXIT_NAME, "exit() runs the static destructors under the running blob workers")
-
-
-@_fatal_exit_mark
+@test(_FATAL_EXIT_NAME)
 def t_blob_fatal_exit_with_workers(r):
     master = _reserve_master_blob_port()
     if master is None:
