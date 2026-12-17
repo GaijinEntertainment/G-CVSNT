@@ -1184,6 +1184,53 @@ def t_blob_transfer_bad_hash(r):
 _BLOB_NO_STORE = "a Blob-transfer into a repository with no blobs/ directory stores the blob"
 
 
+def _blob_transfer(r, arg, body, tail=b"", timeout=120):
+    responses = " ".join(word for word in VALID_RESPONSES.split()
+                         if word not in ("Blob-url", "Blob-OTP"))
+    reqs = "".join(s + "\n" for s in [
+        "Root " + r.repo.replace(os.sep, "/"),
+        "Valid-responses " + responses,
+        "UseUnchanged",
+        "Blob-transfer " + arg,
+        str(body if isinstance(body, int) else len(body)),
+    ]).encode("utf-8")
+    cmd = [CVS] + (["-L", LIBDIR] if LIBDIR else []) + ["--allow-root=" + r.repo, "server"]
+    p = subprocess.Popen(cmd, cwd=tempfile.mkdtemp(dir=r.root), stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    stdin = p.stdin
+    p.stdin = None
+    closed_early = [False]
+
+    def write_request():
+        try:
+            stdin.write(reqs)
+            if isinstance(body, int):
+                chunk = bytes(1 << 20)
+                count, remainder = divmod(body, len(chunk))
+                for _ in range(count):
+                    stdin.write(chunk)
+                stdin.write(chunk[:remainder])
+            else:
+                stdin.write(body)
+            stdin.write(tail)
+            stdin.flush()
+        except OSError:
+            closed_early[0] = True
+        with contextlib.suppress(OSError):
+            stdin.close()
+
+    writer = threading.Thread(target=write_request, daemon=True)
+    writer.start()
+    try:
+        out_b, err_b = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        p.kill()
+        exc.output, exc.stderr = p.communicate()
+        raise
+    writer.join(timeout=timeout)
+    return p.returncode, out_b.decode("utf-8", "replace"), err_b.decode("utf-8", "replace"), closed_early[0]
+
+
 @test(_BLOB_NO_STORE)
 def t_blob_transfer_no_store(r):
     blobs = os.path.join(r.repo, "blobs")
@@ -1200,45 +1247,8 @@ def t_blob_transfer_no_store(r):
     with open(stored[0], "rb") as f:
         body = f.read()
 
-    def transfer(arg, body, tail=b""):
-        responses = " ".join(word for word in VALID_RESPONSES.split()
-                             if word not in ("Blob-url", "Blob-OTP"))
-        reqs = "".join(s + "\n" for s in [
-            "Root " + r.repo.replace(os.sep, "/"),
-            "Valid-responses " + responses,
-            "UseUnchanged",
-            "Blob-transfer " + arg,
-            str(len(body)),
-        ]).encode("utf-8") + body + tail
-        cmd = [CVS] + (["-L", LIBDIR] if LIBDIR else []) + ["--allow-root=" + r.repo, "server"]
-        p = subprocess.Popen(cmd, cwd=tempfile.mkdtemp(dir=r.root), stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        stdin = p.stdin
-        p.stdin = None
-        closed_early = [False]
-
-        def write_request():
-            try:
-                stdin.write(reqs)
-                stdin.flush()
-            except OSError:
-                closed_early[0] = True
-            with contextlib.suppress(OSError):
-                stdin.close()
-
-        writer = threading.Thread(target=write_request, daemon=True)
-        writer.start()
-        try:
-            out_b, err_b = p.communicate(timeout=120)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.communicate()
-            raise
-        writer.join(timeout=120)
-        return p.returncode, out_b.decode("utf-8", "replace"), err_b.decode("utf-8", "replace"), closed_early[0]
-
     shutil.rmtree(blobs)
-    rc, out, err, _ = transfer(blob_hash, body)
+    rc, out, err, _ = _blob_transfer(r, blob_hash, body)
     details = "\nstdout:\n%s\nstderr:\n%s" % (out, err)
     check_eq(rc, 0, "Blob-transfer exit status with a missing blob store" + details)
     check(out == "", "a stored Blob-transfer must give no response" + details)
@@ -1251,13 +1261,34 @@ def t_blob_transfer_no_store(r):
         shutil.rmtree(blobs)
     write(blobs, "")
     tail = ("Blob-transfer " + "cd" * 32 + "\n16\n").encode("utf-8") + b"\0" * 16 + b"noop\n"
-    rc, out, err, closed_early = transfer("ab" * 32, b"\0" * (4 << 20), tail=tail)
+    rc, out, err, closed_early = _blob_transfer(r, "ab" * 32, b"\0" * (4 << 20), tail=tail)
     os.remove(blobs)
     details = "\nstdout:\n%s\nstderr:\n%s" % (out, err)
     check(closed_early is False, "the server closed the connection before it read the blob body" + details)
     check_eq(rc, 0, "Blob-transfer exit status with an unwritable blob store" + details)
     check(re.fullmatch(r"E [^\n]*cannot store blob " + "ab" * 32 + r"\nok\n", out),
           "expected one E line that names the first blob, then ok" + details)
+
+
+@test("a Blob-transfer above 2 GiB is read whole")
+def t_blob_transfer_above_2gib(r):
+    blobs = os.path.join(r.repo, "blobs")
+    if os.path.isdir(blobs):
+        shutil.rmtree(blobs)
+    write(blobs, "")
+    try:
+        rc, out, err, closed_early = _blob_transfer(r, "ab" * 32, 2**31 + 1, tail=b"noop\n", timeout=300)
+    except subprocess.TimeoutExpired as exc:
+        fail("Blob-transfer timed out\nstdout:\n%s\nstderr:\n%s" %
+             (exc.stdout.decode("utf-8", "replace"), exc.stderr.decode("utf-8", "replace")))
+        return
+    finally:
+        os.remove(blobs)
+    details = "\nstdout:\n%s\nstderr:\n%s" % (out, err)
+    check(closed_early is False, "the server closed the connection before it read the blob body" + details)
+    check_eq(rc, 0, "Blob-transfer exit status with an unwritable blob store" + details)
+    check(re.fullmatch(r"E [^\n]*cannot store blob " + "ab" * 32 + r"\nok\n", out),
+          "expected one E line that names the blob, then ok" + details)
 
 
 @test("a fileattr.xml with an old server's watch nodes checks out writable and commits")
