@@ -228,7 +228,7 @@ this branch.
 | ID | Severity | Area | Issue | Fix size | Changes behaviour |
 | --- | --- | --- | --- | ---: | --- |
 | [`BUG-blob-03`](_reports/BUG-blob-03-encrypted-send-short-write.md) | high | `keyValueServer/blob_sockets/blob_sockets.cpp:178` | Encrypted `send()` silently discards ciphertext on a short write and still reports full success | 8 | no |
-| [`BUG-blob-05`](_reports/BUG-blob-05-fileio-pull-ignores-from.md) | high | `ca_blobs_fs/src/fileio.cpp:313` | `blobe_fileio_pull()` ignores the `from` offset — ranged `PULL` returns the wrong bytes and over-sends past the announced length | 1 | yes |
+| [`BUG-blob-05`](_reports/BUG-blob-05-fileio-pull-ignores-from.md) | high | `ca_blobs_fs/src/fileio.cpp:302` | `blobe_fileio_pull()` ignores the `from` offset — ranged `PULL` returns the wrong bytes and over-sends past the announced length | 1 | yes |
 | [`BUG-blob-06`](_reports/BUG-blob-06-downloadblobinfo-uninit-cctx-free.md) | high | `ca_blobs_fs/streaming_blobs.h:82` | `~DownloadBlobInfo` frees a decompressor that was never created when the blob magic is invalid | 3 | no |
 | [`BUG-blob-07`](_reports/BUG-blob-07-cafs-server-allow-trust-off-ignored.md) | high | `keyValueServer/server/cafs_server.cpp:45` | `cafs_server ... off` never disables hash trust — `set_allow_trust()` is only ever called with `false`, and only when the operator asked for `on` | 2 | yes |
 | [`BUG-lib-01`](_reports/BUG-lib-01-mapping-directory-stack-realloc-off-by-one.md) | high | `src/mapping.cpp:1043` | `open_directory()` restores `current_directory` one slot too far after `xrealloc`, causing a permanent +1 index drift and a one-element heap overflow | 1 | no |

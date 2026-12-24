@@ -151,7 +151,7 @@ start_pull(ctx, hash, &blob_sz)  →  pull(pd, from, &data_pulled)*  →  destro
 ```
 
 Reads are memory-mapped. The API shape allows random access, but the implementation returns data
-from the start of the mapping no matter what `from` says (`ca_blobs_fs/src/fileio.cpp:305-313`),
+from the start of the mapping no matter what `from` says (`ca_blobs_fs/src/fileio.cpp:294-302`),
 so a `PULL` resumed at a nonzero megabyte boundary yields wrong bytes — whole-blob pulls are the
 only correct form today (see [04-protocols.md](04-protocols.md)). The body of a `PULL` is streamed
 in one run, not in chunks.

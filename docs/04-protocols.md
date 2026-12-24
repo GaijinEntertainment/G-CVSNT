@@ -168,7 +168,7 @@ Notes:
   general form: a nonzero size is never clamped in the send loop — `blobe_fileio_pull` hands back
   the whole remaining mapping and the server streams all of it (`blob_push_proc.cpp:217-229`),
   misframing the connection; and a nonzero offset (counted in `1 << 20` units,
-  `pull_chunk_size`) returns bytes from the *start* of the blob — `ca_blobs_fs/src/fileio.cpp:313`
+  `pull_chunk_size`) returns bytes from the *start* of the blob — `ca_blobs_fs/src/fileio.cpp:302`
   ignores `from` in the returned pointer — so a resume reconstructs invalid content. The body is
   not chunked: after the `TAKE` header the server streams in one run.
 * `STRM` chunks are `uint16_t` length plus that many bytes; a zero length ends the stream, and
