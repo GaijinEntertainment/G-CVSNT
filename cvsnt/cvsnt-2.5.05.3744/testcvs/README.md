@@ -87,6 +87,10 @@ plugin as `<libdir>/protocols/pserver.<so|dll>` and nothing registered anywhere.
 missing these cases fail. On Windows the standalone makefile in `_reports/BUILD-01-Makefile.nmake`
 builds it with `mk.bat plugins`.
 
+One case starts a blob server of its own: it checks that `cafs_server` begins to send a large blob
+without loading the whole file first. It runs on Linux only and needs `cafs_server` in the same
+directory as `cvs`; otherwise it is skipped.
+
 ## `testcvs.py`
 
 The suite that shipped with CVSNT, in its original scenarios and order. It works in `work_<instance>/`
