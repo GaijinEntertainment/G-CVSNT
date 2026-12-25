@@ -22,8 +22,12 @@ public:
   ~concurrent_queue() {finishWork();}
   void finishWork()
   {
-    cancel(Status::Finish);
+    finish();
     waitAll();
+  }
+  void finish()//let the threads exit once the queue is empty, does not wait for them
+  {
+    cancel(Status::Finish);
   }
   void cancel()
   {

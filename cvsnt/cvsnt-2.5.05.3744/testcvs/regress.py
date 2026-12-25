@@ -1763,6 +1763,114 @@ def t_blob_upload_fallback(r):
                 check_eq(f.read(), data, name + " content after local checkout")
 
 
+class _RecordingConn:
+    """A socket that notes the time and the bytes of every recv."""
+
+    def __init__(self, conn, received):
+        self._conn = conn
+        self._received = received
+
+    def recv(self, size):
+        data = self._conn.recv(size)
+        self._received.append((time.monotonic(), data))
+        return data
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+
+class _RecordingShim(PserverShim):
+    """A PserverShim that keeps what the clients send, in RECEIVED."""
+
+    def __init__(self, repo):
+        self.received = []
+        super().__init__(repo)
+
+    def _serve(self, conn):
+        super()._serve(_RecordingConn(conn, self.received))
+
+
+@test("a commit sends empty lines on the CVS connection while it waits for a slow blob upload")
+def t_blob_upload_keepalive(r):
+    master = _reserve_master_blob_port()
+    if master is None:
+        print("          (skipped: 127.0.0.1:2403, the master blob port, is in use)")
+        return
+    shim = thread = None
+    held = []
+    holders = []
+    payload = bytes(range(256)) * 4
+    # The upload always goes to port 2403; the URL only keeps downloads off it.
+    env = {"CVS_BLOBS_URL": "127.0.0.1@9", "CVS_BLOB_DOWNLOAD_THREADS": "2", "CVS_ENCRYPT_BLOBS": "OFF"}
+    wcroot = os.path.join(r.root, "kawc")
+    os.makedirs(wcroot)
+    try:
+        r.import_tree("mk", {"a.txt": "one\n"})
+        master.listen()
+        master.settimeout(0.2)
+
+        def hold(conn):
+            start = time.monotonic()
+            with conn:
+                conn.settimeout(90)
+                with contextlib.suppress(OSError):
+                    while conn.recv(4096):
+                        pass
+            held.append((start, time.monotonic()))
+
+        def accept_connections():
+            while True:
+                try:
+                    conn, _ = master.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                holder = threading.Thread(target=hold, args=(conn,), daemon=True)
+                holder.start()
+                holders.append(holder)
+
+        thread = threading.Thread(target=accept_connections, daemon=True)
+        thread.start()
+
+        shim = _RecordingShim(r.repo.replace(os.sep, "/"))
+        run(["-f", "-d", shim.root(), "checkout", "mk"], cwd=wcroot, env=env)
+        wc = os.path.join(wcroot, "mk")
+        with open(os.path.join(wc, "k.dat"), "wb") as f:
+            f.write(payload)
+        run(["-f", "add", "-kB", "k.dat"], cwd=wc, env=env)
+        shim.received.clear()
+        rc, out = run(["-f", "commit", "-m", "bin"], cwd=wc, expect_ok=False, env=env)
+        received = list(shim.received)
+    finally:
+        try:
+            if shim is not None:
+                run(["-f", "-d", shim.root(), "logout"], cwd=wcroot, expect_ok=False, env=env)
+                shim.close()
+        finally:
+            master.close()
+            if thread is not None:
+                thread.join()
+            for holder in holders:
+                holder.join()
+
+    check_eq(rc, 0, "status of the commit (output:\n" + out + ")")
+    if check(held, "the commit did not connect to the blob port:\n" + out):
+        start, end = held[0]
+        during = b"".join(data for when, data in received if start < when < end)
+        check(b"\n\n" in during,
+              "no empty line on the CVS connection in the %.1f s the blob endpoint held the client, got %r"
+              % (end - start, during))
+
+    local = os.path.join(r.root, "local")
+    os.makedirs(local)
+    r.cvs(["checkout", "mk"], cwd=local)
+    path = os.path.join(local, "mk", "k.dat")
+    if check(os.path.isfile(path), "k.dat missing from the local checkout"):
+        with open(path, "rb") as f:
+            check_eq(f.read(), payload, "k.dat content after the local checkout")
+
+
 @test("an update that cannot remove a busy -kB file keeps its old revision in CVS/Entries")
 def t_blob_update_busy_file(r):
     if sys.platform != "win32":
