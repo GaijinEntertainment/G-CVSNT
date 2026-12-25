@@ -2,7 +2,7 @@
 id: BUG-blob-05
 area: blob/CAFS subsystem
 file: cvsnt/cvsnt-2.5.05.3744/ca_blobs_fs/src/fileio.cpp
-line: 313
+line: 302
 severity: high
 category: protocol
 verdict: CONFIRMED
@@ -20,7 +20,7 @@ blob_sz - from)`.
 
 ## Code
 ```cpp
-// ca_blobs_fs/src/fileio.cpp:305-314
+// ca_blobs_fs/src/fileio.cpp:294-303
 const char *blobe_fileio_pull(BlobFileIOPullData* fp, uint64_t from, uint64_t &data_pulled)
 {
   if (!fp)

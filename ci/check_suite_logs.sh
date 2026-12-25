@@ -16,6 +16,9 @@ fi
 if grep -F '(skipped: 127.0.0.1:2403' "$regress" ; then
   fail "regress.py skipped a blob test; port 2403 must be free in CI"
 fi
+if grep -F '(skipped: no cafs_server next to cvs)' "$regress" ; then
+  fail "regress.py skipped the blob server test; cafs_server must be installed next to cvs in CI"
+fi
 for t in "a -ku text file checks out with every line ending encoded" \
          "binary content is detected on add and import by content, not by name" \
          "binary file survives a commit/checkout round trip byte for byte"; do

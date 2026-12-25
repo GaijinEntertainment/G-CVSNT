@@ -4295,6 +4295,123 @@ def t_lazy_deltas(r):
     check_eq(entries_of(wc).get("big.txt"), entry, "big.txt entry after update with damage to 1.3000:\n" + out)
 
 
+def _recv_exactly(sock, n):
+    data = bytearray()
+    while len(data) < n:
+        part = sock.recv(n - len(data))
+        if not part:
+            raise EOFError("connection closed after %d of %d bytes" % (len(data), n))
+        data += part
+    return bytes(data)
+
+
+def _child_rss_kb(parent_pid):
+    """Resident set size, in kB, of the one child of parent_pid (Linux)."""
+    children = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open("/proc/%s/stat" % name) as f:
+                ppid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            continue
+        if ppid == parent_pid:
+            children.append(name)
+    if len(children) != 1:
+        raise RuntimeError("expected one child of %d, found %r" % (parent_pid, children))
+    with open("/proc/%s/status" % children[0]) as f:
+        for line in f:
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1])
+    raise RuntimeError("no VmRSS for process %s" % children[0])
+
+
+@test("a blob server starts sending a large blob without loading the whole file first")
+def t_blob_server_sends_before_reading_all(r):
+    if not sys.platform.startswith("linux"):
+        print("          (skipped: reads /proc, Linux only)")
+        return
+    server_exe = os.path.join(os.path.dirname(CVS), "cafs_server")
+    if not os.path.isfile(server_exe):
+        print("          (skipped: no cafs_server next to cvs)")
+        return
+
+    size = 256 << 20
+    head, tail = b"first bytes of the blob", b"last bytes of the blob"
+    blob_hash = "ab" * 32
+    blob_dir = os.path.join(r.root, "store", "blobs", blob_hash[:2], blob_hash[2:4])
+    os.makedirs(blob_dir)
+    # Sparse: the size is what matters, and the hole costs no disk space.
+    with open(os.path.join(blob_dir, blob_hash), "wb") as f:
+        f.write(head)
+        f.seek(size - len(tail))
+        f.write(tail)
+
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+
+    server = subprocess.Popen([server_exe, r.root, "on", str(port)],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    conn = None
+    try:
+        deadline = time.time() + 30
+        while True:
+            conn = socket.socket()
+            # A small window, so that the server has to stop soon after we stop reading.
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 << 10)
+            try:
+                conn.connect(("127.0.0.1", port))
+                break
+            except OSError:
+                conn.close()
+                conn = None
+                if server.poll() is not None or time.time() > deadline:
+                    fail("cafs_server did not start listening on port %d" % port)
+                    return
+                time.sleep(0.1)
+        conn.settimeout(120)
+
+        check(_recv_exactly(conn, 20).startswith(b"BLOBPUSH_SERVER_V"), "no greeting from cafs_server")
+        conn.sendall(b"VERS001")
+        check_eq(_recv_exactly(conn, 4), b"NONE", "answer to the version of a local client")
+        conn.sendall(bytes([len("store")]) + b"store")
+
+        # the whole blob: size 0 from chunk 0
+        conn.sendall(b"PULL" + b"blake3" + bytes.fromhex(blob_hash) + struct.pack("<QI", 0, 0))
+        if not check_eq(_recv_exactly(conn, 4), b"TAKE", "answer to PULL"):
+            return
+        announced = struct.unpack("<Q", _recv_exactly(conn, 50)[38:46])[0]
+        check_eq(announced, size, "blob size announced by the server")
+        first = _recv_exactly(conn, 64 << 10)
+        check_eq(first[:len(head)], head, "first bytes of the blob")
+
+        # The server now waits for us to read on.  What it holds in memory is
+        # what it took from the file so far.
+        rss_kb = _child_rss_kb(server.pid)
+        check(rss_kb < (size >> 10) // 4,
+              "the server process holds %d MiB after the first 64 KiB of a %d MiB blob; "
+              "it loaded the file before sending" % (rss_kb >> 10, size >> 20))
+
+        left = size - len(first)
+        last = first
+        while left > 0:
+            part = conn.recv(min(left, 1 << 20))
+            if not part:
+                break
+            left -= len(part)
+            last = (last + part)[-len(tail):]
+        if check_eq(left, 0, "bytes of the blob that did not arrive"):
+            check_eq(last, tail, "last bytes of the blob")
+    finally:
+        if conn is not None:
+            conn.close()
+        server.terminate()
+        server.wait()
+
+
 def main():
     global CVS, LIBDIR, VERBOSE, CURRENT, PASSED
 
