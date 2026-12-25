@@ -5795,11 +5795,25 @@ static int send_blob_file_proc(Node *node, void *)
   return 0;
 }
 
+static const int UPLOAD_KEEPALIVE_SECONDS = 15;
+
+/* The server closes a session that sends nothing for 10 minutes, and skips
+   empty request lines.  */
+static void send_keepalive ()
+{
+    send_to_server ("\n", 1);
+    int status = buf_flush (to_server, 1);
+    if (status != 0)
+    {
+        error (1, status, "writing to server");
+    }
+}
+
 void send_blob_files (List *list)
 {
   walklist (list, send_blob_file_proc, NULL);
-  void wait_threads();//wait for all files to be uploaded
-  wait_threads();
+  void wait_threads(int interval_seconds, void (*on_interval)());//wait for all files to be uploaded
+  wait_threads(UPLOAD_KEEPALIVE_SECONDS, send_keepalive);
 }
 
 /* Send Repository, Modified and Entry.  argc and argv contain only

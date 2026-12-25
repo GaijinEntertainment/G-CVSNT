@@ -8,6 +8,9 @@
 #include "concurrent_queue.h"
 #include <thread>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include "blob_network_processor.h"
 #include "../ca_blobs_fs/streaming_blobs.h"
 
@@ -86,6 +89,8 @@ struct BackgroundProcessor:public UrlProvider
   bool is_inited() const {return !download_clients.empty();}
   void init();
   void wait();
+  void waitForWorkers(std::chrono::seconds interval, void (*on_interval)());
+  void workerExited();
 
   static void processor_thread_loop(BackgroundProcessor *processors, BlobNetworkProcessor *download_processor, BlobNetworkProcessor *upload_processor)
   {
@@ -97,6 +102,7 @@ struct BackgroundProcessor:public UrlProvider
       else if (task.type == BlobTask::Type::Download)
         processors->doneDownloads.fetch_add(1);
     }
+    processors->workerExited();
   }
   bool emplace(BlobTask &&task)
   {
@@ -137,6 +143,9 @@ struct BackgroundProcessor:public UrlProvider
     }
     return true;
   }
+  std::mutex workersMutex;
+  std::condition_variable workersDone;
+  int runningWorkers = 0;//guarded by workersMutex
   concurrent_queue<BlobTask> queue;
   std::vector<std::unique_ptr<BlobNetworkProcessor>> download_clients;//soa
   std::vector<std::unique_ptr<BlobNetworkProcessor>> upload_clients;//soa
@@ -312,7 +321,10 @@ void BackgroundProcessor::init()
     cli.reset(get_kv_processor(*this, -1));
 
   if (threads_count > 0)
+  {
     blob_workers_started.store(true);
+    runningWorkers = threads_count;//no worker runs yet
+  }
   for (int ti = 0; ti < threads_count; ++ti)
     threads.emplace_back(std::thread(processor_thread_loop, this, download_clients[ti].get(), upload_clients[ti].get()));
 }
@@ -321,6 +333,26 @@ void BackgroundProcessor::wait()
 {
   for (auto &t:threads)
     t.join();
+}
+
+void BackgroundProcessor::workerExited()
+{
+    std::unique_lock<std::mutex> lock(workersMutex);
+    --runningWorkers;
+    workersDone.notify_all();
+}
+
+//Lets the workers finish the queue and calls on_interval, on this thread, each time interval passes before they have.
+void BackgroundProcessor::waitForWorkers(std::chrono::seconds interval, void (*on_interval)())
+{
+    queue.finish();
+    std::unique_lock<std::mutex> lock(workersMutex);
+    while (!workersDone.wait_for(lock, interval, [this] { return runningWorkers == 0; }))
+    {
+        lock.unlock();
+        on_interval();
+        lock.lock();
+    }
 }
 
 
@@ -383,6 +415,16 @@ void wait_threads()
   processor.reset();
 
 }
+
+void wait_threads(int interval_seconds, void (*on_interval)())
+{
+    if (processor)
+    {
+        processor->waitForWorkers(std::chrono::seconds(interval_seconds), on_interval);
+    }
+    wait_threads();
+}
+
 bool rename_file (const char *from, const char *to, bool fail_on_error);
 size_t get_file_size(const char* file);
 static bool validate_downloaded_blobs = true;
